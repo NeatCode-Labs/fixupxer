@@ -7,6 +7,15 @@
 - Coverage includes removal of reported and previously unknown query fields, idempotence, disabled cleaning, preserved encoded thread controls, fragments, comment selection and reader/search/media fallback.
 - The release changes offline URL processing. No Android permission, dependency or data migration was added.
 
+### Signed release verification
+
+- GitHub APK SHA-256 `31a952fad67a363df5d9444f0d7b4ac06232fd404d3e4e2633ec3dac259b3cef`.
+- Play AAB SHA-256 `c17b9100708ddfa3bd6982f9b920543803178dce74599fbdac6211969b986bbd`.
+- Play universal APK SHA-256 `19fdc2d671710ee23570e6a7a9179842b4390afb354bd9ebe551355c657f5513`.
+- The root Play bundle and fresh-clone GitHub APK contain package com.fixupxer, version 2.11.3 (65), minSdk 21, targetSdk 36 and zero requested permissions. Release signing matched the project certificate.
+- The independent Linux build used fdroiddata revision `f0a986ecf0cf588cfa39494418f32d5707f6b2ad` and the recipe with SHA-256 `6c1244c6b3d8861bec3a9ca1454ee4cc9a68979ecd7e543a78ec6d42547da02a`. After signature copying, the APK matched the GitHub APK byte for byte.
+- The signed mirror APK and AAB-derived installation passed all four clean/upgrade scenarios on API 35. Upgrades from 2.11.2 preserved settings. Android Share returned the bare post permalink for the reported input and kept supported controls and anchors in the comment and search fixtures.
+
 ## v2.11.2 / 64 — Clipboard previews follow Link Guard — November 10, 2026
 
 The shared URL clipboard policy marks a clip sensitive only when Link Guard

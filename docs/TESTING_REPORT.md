@@ -16,6 +16,10 @@
 - The independent Linux build used fdroiddata revision `f0a986ecf0cf588cfa39494418f32d5707f6b2ad` and the recipe with SHA-256 `6c1244c6b3d8861bec3a9ca1454ee4cc9a68979ecd7e543a78ec6d42547da02a`. After signature copying, the APK matched the GitHub APK byte for byte.
 - The signed mirror APK and AAB-derived installation passed all four clean/upgrade scenarios on API 35. Upgrades from 2.11.2 preserved settings. Android Share returned the bare post permalink for the reported input and kept supported controls and anchors in the comment and search fixtures.
 
+### Distribution on December 2, 2026
+
+[GitHub v2.11.3](https://github.com/NeatCode-Labs/fixupxer/releases/tag/v2.11.3) was published at 2026-12-02T14:07:35Z. Its APK digest matches the verified local binary. Google Play Console accepted the 2.11.3 (65) Production release for a full rollout across all previously targeted countries, together with the English full-description update. The console showed Changes in review, with managed publishing off. The public F-Droid catalogue still recommended version code 64 when checked after the GitHub release.
+
 ## v2.11.2 / 64 — Clipboard previews follow Link Guard — November 10, 2026
 
 The shared URL clipboard policy marks a clip sensitive only when Link Guard

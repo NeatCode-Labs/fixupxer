@@ -1,5 +1,12 @@
 # FixupXer Build Report
 
+## v2.11.3 / 65 — Cleaner Reddit permalinks — December 2, 2026
+
+- Full debug and release unit suites passed with 879 tests each. All 303 instrumentation tests passed on a cold Android 15 (API 35) emulator. There were no failures, errors or skips.
+- Release lint completed with 43 warnings and zero errors. The previous release recorded the same warning count.
+- Coverage includes removal of reported and previously unknown query fields, idempotence, disabled cleaning, preserved encoded thread controls, fragments, comment selection and reader/search/media fallback.
+- The release changes offline URL processing. No Android permission, dependency or data migration was added.
+
 ## v2.11.2 / 64 — Clipboard previews follow Link Guard — November 10, 2026
 
 The shared URL clipboard policy marks a clip sensitive only when Link Guard

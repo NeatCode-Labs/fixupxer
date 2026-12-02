@@ -26,7 +26,9 @@ import com.fixupxer.processing.UrlNormalizer
 import com.fixupxer.utils.Constants
 import com.fixupxer.utils.ProxyPlatform
 import com.fixupxer.utils.ProxyRoster
+import java.net.URI
 import java.net.URLDecoder
+import java.util.Locale
 
 /**
  * Cleaner for Reddit URLs - comprehensive tracking removal
@@ -36,8 +38,7 @@ object RedditCleaner : UrlCleaner {
     override val displayName = "Reddit"
     override val category = CleanerCategory.SOCIAL_MEDIA
     
-    // Comprehensive Reddit tracking parameters
-    // Most extensive tracking parameter list available
+    // Selective fallback for searches, listings, readers and other routes.
     private val redditTracking = setOf(
         // Basic tracking
         "context", "correlator", "rdt_cid", "share_id",
@@ -92,7 +93,7 @@ object RedditCleaner : UrlCleaner {
         "quicklink", "subredditName", "creation_source"
     )
     
-    // Parameters essential for Reddit functionality
+    // Existing Reddit controls, including comment context (also found in share links).
     private val preserveParams = setOf(
         "context",      // Comment context (how many parent comments)
         "sort",         // Sort order (hot, new, top, etc.)
@@ -112,6 +113,21 @@ object RedditCleaner : UrlCleaner {
         "sr_detail",    // Subreddit details
         "sr",           // Subreddit
         "is_multi"      // Multi-reddit indicator
+    )
+
+    private val permalinkPath = Regex(
+        "/(?:r/[A-Za-z0-9_]+/)?comments/[a-z0-9]+(?:/[\\p{L}\\p{M}\\p{N}_-]+(?:/[a-z0-9]+)?)?/?"
+    )
+    private val permalinkHosts = setOf("", "www.", "old.", "new.", "sh.").mapTo(mutableSetOf()) {
+        it + Constants.REDDIT_DOMAIN
+    }
+
+    // Reddit's comments endpoint supports focused comments and thread display controls.
+    // The web client also uses tl for translation and devvitshare for in-post deep links.
+    private val permalinkControls = preserveParams + setOf(
+        "comment", "showedits", "showmedia", "showtitle", "theme", "threaded", "truncate",
+        "tl", "lang", "p", "img_index", "comments_ad", "devvitshare", "already_submitted",
+        "submit_url", "submit_title"
     )
     
     override fun matches(url: String): Boolean {
@@ -161,18 +177,16 @@ object RedditCleaner : UrlCleaner {
                 ""
             }
             
-            // Process parameters - aggressive cleaning
-            val kept = query.split('&').mapNotNull { pair ->
-                val eqIdx = pair.indexOf('=')
-                val key = if (eqIdx == -1) pair else pair.substring(0, eqIdx)
-                
-                // Keep essential and unknown params, remove only known tracking
-                when {
-                    preserveParams.contains(key) -> pair  // Always keep essential params
-                    redditTracking.contains(key) -> null  // Remove tracking params
-                    else -> pair
+            val permalink = isFirstPartyPermalink(base)
+            val kept = query.split('&').filter { pair ->
+                val key = pair.substringBefore('=')
+                if (permalink) {
+                    // Decode only the name. Keep the original value, encoding and order.
+                    URLDecoder.decode(key, "UTF-8") in permalinkControls
+                } else {
+                    pair.isNotEmpty() && (key in preserveParams || key !in redditTracking)
                 }
-            }.filter { it.isNotEmpty() }
+            }
             
             return if (kept.isEmpty()) {
                 base + fragment
@@ -185,6 +199,20 @@ object RedditCleaner : UrlCleaner {
         }
     }
     
+    private fun isFirstPartyPermalink(base: String): Boolean {
+        val uri = runCatching { URI(base) }.getOrNull() ?: return false
+        val port = when (uri.scheme?.lowercase(Locale.ROOT)) {
+            "https" -> 443
+            "http" -> 80
+            else -> return false
+        }
+        val host = uri.host?.lowercase(Locale.ROOT) ?: return false
+        val authority = uri.rawAuthority.lowercase(Locale.ROOT)
+        // Decoding an escaped slash must not turn a different route into a permalink.
+        return host in permalinkHosts && (authority == host || authority == "$host:$port") &&
+            !uri.rawPath.contains("%2f", ignoreCase = true) && permalinkPath.matches(uri.path)
+    }
+
     private fun extractOutboundUrl(url: String): String? {
         Regex("[?&]url=([^&]+)").find(url)?.let { match ->
             try {
@@ -204,4 +232,4 @@ object RedditCleaner : UrlCleaner {
         val fragmentIndex = url.indexOf('#')
         return queryIndex >= 0 && (fragmentIndex < 0 || queryIndex < fragmentIndex)
     }
-} 
+}

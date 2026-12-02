@@ -397,10 +397,46 @@ class UpdatedCleanersTest {
     
     @Test
     fun testRedditPostUrlStillCleaned() {
-        // Regular reddit.com URLs keep the aggressive param cleaning.
         val url = "https://www.reddit.com/r/androiddev/comments/abc123/title/?utm_source=share&ref=share"
         val expected = "https://www.reddit.com/r/androiddev/comments/abc123/title/"
         assertEquals(expected, RedditCleaner.clean(url))
+    }
+
+    @Test
+    fun redditPermalinksKeepFunctionalControlsAndAnchorsVerbatim() {
+        val controls = "%73ort=new&comment=abc1&context=3&depth=2&tl=de&limit=5&threaded=false" +
+            "&devvitshare=%7B%22path%22%3A%22game.html%22%7D&context=2"
+        for (base in listOf(
+            "https://www.reddit.com/r/test/comments/abc123/title/",
+            "https://www.reddit.com/r/test/comments/abc123/za%C5%A1to/",
+            "https://reddit.com/comments/abc123",
+            "https://old.reddit.com/r/test/comments/abc123/_/def456",
+            "https://sh.reddit.com/r/test/comments/abc123/comment/def456/",
+            "http://NEW.REDDIT.COM:80/r/test/comments/abc123/title/def456/"
+        )) {
+            val expected = "$base?$controls#reply?anchor=1"
+            assertEquals(expected, RedditCleaner.clean("$base?future_key=opaque&$controls&share_id=x#reply?anchor=1"))
+            assertEquals(expected, RedditCleaner.clean(expected))
+        }
+    }
+
+    @Test
+    fun redditSelectiveFallbackRetainsOtherRoutesAndAuthorities() {
+        val path = "/r/test/comments/abc123/title/"
+        for (base in listOf(
+            "https://www.reddit.com/search/", "https://www.reddit.com/media",
+            "https://www.reddit.com/r/test/s/opaque", "https://www.reddit.com/gallery/abc123",
+            "https://www.reddit.com/r/test/comments/abc123/title.json",
+            "https://www.reddit.com${path}def456/extra", "https://www.reddit.com/r/test/comments/%2F/title/",
+            "https://redd.it/abc123", "https://redlib.catsarch.com$path",
+            "https://api.reddit.com$path", "https://www.reddit.com:8443$path",
+            "https://user@www.reddit.com$path"
+        )) {
+            val kept = "q=two%20words&url=a%2Fb&future_key=keep#anchor"
+            assertEquals(base, "$base?$kept", RedditCleaner.clean("$base?utm_source=share&$kept"))
+        }
+        val lookalike = "https://reddit.com.example$path?future_key=keep"
+        assertEquals(lookalike, RedditCleaner.clean(lookalike))
     }
     
     @Test

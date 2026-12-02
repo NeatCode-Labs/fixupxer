@@ -1,16 +1,16 @@
 # FixupXer App - Development Summary
 
-## Version Progression: v2.11.2 → v1.2.1 (Latest to Oldest)
+## Version Progression: v2.11.3 → v1.2.1 (Latest to Oldest)
 
-**Versions Documented:** 58 (v2.11.2 through v1.2.1)
-**Current Version:** v2.11.2 (versionCode: 64)
-**Development Period:** v1.2.1 (Initial) → v2.11.2
+**Versions Documented:** 59 (v2.11.3 through v1.2.1)
+**Current Version:** v2.11.3 (versionCode: 65)
+**Development Period:** v1.2.1 (Initial) → v2.11.3
 
 ---
 
 ## 🎯 Executive Summary
 
-This document summarizes modifications since v1.2.1, through v2.11.2: selective host-bound cleaning, Private Link Guard, curated offline redirect unwrapping, alternative frontends, local backup/restore, Process Text, custom rules, and optional Share after-clean actions. The Share action defaults to Show result; **Skip result screen & share** opts in to Android's native sharesheet for the final URL after safe, complete processing of ordinary shared links, while Browser mode and Process Text preview remain separate. The label explains that the result screen is skipped; the two choices now stack vertically and wrap at larger font sizes. Link Guard findings and incomplete processing stay available for review. Auto-copy remains independent and runs before the chooser when both settings are enabled. Browser mode supports frontend management for seven platforms and a preferred destination browser, and removes completed temporary tasks from Recents. Browser and Main/Share keep separate choices; Browser, Share and Copy use the processed URL; native actions restore supported X, Instagram and TikTok embed links to their original platform domain. Backup schema v2 includes the preferred browser, Auto-copy and Share after-clean preferences, and retains older-file import. All processing remains offline with zero permissions.
+This document summarizes modifications since v1.2.1, through v2.11.3: selective host-bound cleaning, Private Link Guard, curated offline redirect unwrapping, alternative frontends, local backup/restore, Process Text, custom rules, and optional Share after-clean actions. The Share action defaults to Show result; **Skip result screen & share** opts in to Android's native sharesheet for the final URL after safe, complete processing of ordinary shared links, while Browser mode and Process Text preview remain separate. The label explains that the result screen is skipped; the two choices now stack vertically and wrap at larger font sizes. Link Guard findings and incomplete processing stay available for review. Auto-copy remains independent and runs before the chooser when both settings are enabled. Browser mode supports frontend management for seven platforms and a preferred destination browser, and removes completed temporary tasks from Recents. Browser and Main/Share keep separate choices; Browser, Share and Copy use the processed URL; native actions restore supported X, Instagram and TikTok embed links to their original platform domain. Backup schema v2 includes the preferred browser, Auto-copy and Share after-clean preferences, and retains older-file import. All processing remains offline with zero permissions.
 
 ### Key Achievements:
 - ✅ **Share-only Auto-copy** - Optional clipboard write, off by default; copies the final URL after successful processing and changed explicit frontend or Link Guard edits, keeps Share open, and skips remaining Link Guard findings or incomplete processing
@@ -40,6 +40,11 @@ This document summarizes modifications since v1.2.1, through v2.11.2: selective 
 ---
 
 ## 📋 Version History
+
+### v2.11.3 — Cleaner Reddit permalinks (December 2, 2026)
+
+- Remove unrecognized query fields from first-party post and comment links. Preserve supported controls, their original encoding and fragment anchors.
+- Continue selective cleaning on Reddit search, media, reader and redirect links.
 
 ### v2.11.2 — Clipboard previews follow Link Guard (November 10, 2026)
 
@@ -945,6 +950,7 @@ ksp = { id = "com.google.devtools.ksp", version = "1.9.23-1.0.19" }
 | v2.11.0 | 62 | Optional Share after-clean action opens Android's native sharesheet with the final processed URL after safe, complete processing; independent of Browser mode and Auto-copy | Release status in BUILD_REPORT.md |
 | v2.11.1 | 63 | Rename Share choice to Skip result screen & share; vertically stacked, wrapping options; behavior and saved preference unchanged | Release status in BUILD_REPORT.md |
 | v2.11.2 | 64 | Clipboard sensitivity follows Link Guard findings in the final copied URL | Release status in BUILD_REPORT.md |
+| v2.11.3 | 65 | Clean first-party Reddit permalinks while keeping thread controls | Release status in BUILD_REPORT.md |
 
 ### Build Artifacts (v2.6.7):
 - **Google Play AAB:** `FixupXer-v2.6.7-release.aab` — signed root bundle; signature, manifest and bundletool validation passed. Play submission status is recorded in BUILD_REPORT.md.

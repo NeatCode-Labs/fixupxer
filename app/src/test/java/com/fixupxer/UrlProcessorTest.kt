@@ -123,6 +123,17 @@ class UrlProcessorTest {
     }
     
     @Test
+    fun `Reddit shared post cleans to its permalink without a tracking key catalog`() {
+        val post = "https://www.reddit.com/r/pcmasterrace/comments/1y53oeg/pc_gta_6_running_better_every_day/"
+        val input = post + "?solution=sample&js_challenge=1&jsc_token=sample&jsc_orig_r=" +
+            "&share_id=sample&utm_content=1&utm_medium=android_app&utm_name=androidcss&utm_source=share&utm_term=1"
+        for (raw in listOf(input, post + "?new_unlisted_key=one&another_future_key=two", post)) {
+            assertEquals(post, urlProcessor.processUrl(raw, cleanTracking = true, convertTwitter = false).first)
+        }
+        assertEquals(input, urlProcessor.processUrl(input, cleanTracking = false, convertTwitter = false).first)
+    }
+
+    @Test
     fun `reddit outbound wrapper is unwrapped and destination cleaned`() {
         // Real Reddit-app shape: percent-encoded destination that itself carries
         // tracking params. Must (1) pass validation, (2) unwrap to the

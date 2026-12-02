@@ -1,3 +1,10 @@
+# FixupXer v2.11.3 - Cleaner Reddit permalinks
+
+- Share a Reddit post or comment without passing along browser-check tokens or newly named sharing parameters. The post or comment stays at its original path.
+- Keep comment focus, sorting, context, translations, in-post app links and fragment anchors. Searches, media links, outbound redirects and reader URLs keep their existing cleaning rules.
+
+---
+
 # FixupXer v2.11.2 - Clipboard previews follow Link Guard
 
 ## What's Changed

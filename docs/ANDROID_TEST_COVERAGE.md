@@ -1,11 +1,20 @@
 # Android Test Coverage for FixupXer
 
-## v2.11.4 / 66 â€” Cleaner vxTwitter and FxTwitter links â€” December 5, 2026
+## v2.11.4 / 66 - Cleaner vxTwitter and FxTwitter links - December 5, 2026
 
 - Full debug and release unit suites passed with 882 tests each. All 303 instrumentation tests passed on a cold Android 15 (API 35) emulator. There were no failures, errors or skips.
 - Release lint completed with 43 warnings and zero errors.
 - The cleaner tests cover both legacy hosts, future sharing fields, idempotence, selected media, raw fragments, encoded FxEmbed Horizon options and special-route fallback. The processing matrix covers conversion on and off and cleaning disabled. The Android Share test covers conversion with a viewer option and fragment.
 - The release changes offline URL processing. No Android permission, dependency or data migration was added.
+
+### Signed release verification
+
+- GitHub APK SHA-256 `fe3680fa85b35652d01dfedf74a0ffd1381393f63796cc8ea83eac4749a5ae50`.
+- Play AAB SHA-256 `0f869543bebb93de4820a45282528681474e0cb91a776cf6b713d9e04d1e0488`.
+- Play universal APK SHA-256 `74f8a16e7b512a209b39d7909a97f6965bde9ab97565b19eac63297019c1243c`.
+- The root Play bundle and fresh-clone GitHub APK contain package com.fixupxer, version 2.11.4 (66), minSdk 21, targetSdk 36 and zero requested permissions. Release signing matched the project certificate.
+- The independent Linux build used fdroiddata revision `8d1bea33926d297f6c68c15f7732991d14864b44` and the recipe with SHA-256 `81a6368c9fa78a49d07a74288c2b465ffd7354dad7ca66dea8bec9fd392e4fbd`. After signature copying, the APK matched the GitHub APK byte for byte.
+- The signed mirror APK and AAB-derived installation passed all four clean/upgrade scenarios on API 35. Upgrades from 2.11.3 preserved settings. Android Share retained the reported sharing field on both previous builds and removed it on both final builds. The FxEmbed viewer option and fragment survived in the output.
 
 ## v2.11.3 / 65 — Cleaner Reddit permalinks — December 2, 2026
 

@@ -127,10 +127,16 @@ class UrlProcessorMatrixTest {
             Case("fxtwitter.com clean, toggle ON", "https://fxtwitter.com/user/status/1", true, true, "https://fixupx.com/user/status/1", false, false),
             // Dirty fxtwitter.com
             Case("fxtwitter.com dirty, toggle OFF", "https://fxtwitter.com/user/status/1?utm_source=abc", true, false, "https://x.com/user/status/1", false, false),
+            Case("fxtwitter.com shared, toggle OFF", "https://fxtwitter.com/user/status/1?a=opaque&s=46&next_share=foo", true, false, "https://x.com/user/status/1", false, false),
             Case("fxtwitter.com dirty, toggle ON", "https://fxtwitter.com/user/status/1?utm_source=abc", true, true, "https://fixupx.com/user/status/1", false, false),
+            Case("fxtwitter.com shared, toggle ON", "https://fxtwitter.com/user/status/1?a=opaque&s=46&next_share=foo", true, true, "https://fixupx.com/user/status/1", false, false),
             // vxtwitter.com (same treatment as fxtwitter)
             Case("vxtwitter.com clean, toggle OFF", "https://vxtwitter.com/user/status/1", true, false, "https://x.com/user/status/1", false, false),
+            Case("vxtwitter.com dirty, toggle OFF", "https://vxtwitter.com/user/status/1?a=opaque&s=46&next_share=foo", true, false, "https://x.com/user/status/1", false, false),
             Case("vxtwitter.com clean, toggle ON", "https://vxtwitter.com/user/status/1", true, true, "https://fixupx.com/user/status/1", false, false),
+            Case("vxtwitter.com dirty, toggle ON", "https://vxtwitter.com/user/status/1?a=opaque&s=46&next_share=foo", true, true, "https://fixupx.com/user/status/1", false, false),
+
+            Case("Legacy X link with cleaning disabled", "https://vxtwitter.com/user/status/1?a=opaque&s=46", false, true, "https://fixupx.com/user/status/1?a=opaque&s=46", false, false),
 
             // === TikTok ===
             // Default proxy is tnktok.com (Constants.TIKTOK_DEFAULT_PROXY).

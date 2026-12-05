@@ -1,5 +1,12 @@
 # FixupXer Testing Report
 
+## v2.11.4 / 66 â€” Cleaner vxTwitter and FxTwitter links â€” December 5, 2026
+
+- Full debug and release unit suites passed with 882 tests each. All 303 instrumentation tests passed on a cold Android 15 (API 35) emulator. There were no failures, errors or skips.
+- Release lint completed with 43 warnings and zero errors.
+- The cleaner tests cover both legacy hosts, future sharing fields, idempotence, selected media, raw fragments, encoded FxEmbed Horizon options and special-route fallback. The processing matrix covers conversion on and off and cleaning disabled. The Android Share test covers conversion with a viewer option and fragment.
+- The release changes offline URL processing. No Android permission, dependency or data migration was added.
+
 ## v2.11.3 / 65 — Cleaner Reddit permalinks — December 2, 2026
 
 - Full debug and release unit suites passed with 879 tests each. All 303 instrumentation tests passed on a cold Android 15 (API 35) emulator. There were no failures, errors or skips.

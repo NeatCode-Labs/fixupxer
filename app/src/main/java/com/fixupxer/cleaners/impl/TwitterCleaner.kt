@@ -25,10 +25,11 @@ import com.fixupxer.cleaners.UrlCleaner
 import com.fixupxer.processing.PlatformDomainConverter
 import com.fixupxer.utils.Constants
 import java.net.URI
+import java.net.URLDecoder
 import java.util.Locale
 
 /**
- * Canonical first-party post cleanup, with selective cleanup for other routes and proxies.
+ * Cleans complete X posts on supported hosts and uses selective cleanup on other routes.
  */
 object TwitterCleaner : UrlCleaner {
     override val id = "twitter"
@@ -174,8 +175,8 @@ object TwitterCleaner : UrlCleaner {
 
     /**
      * A complete post path identifies the content without rotating share parameters.
-     * Retain existing functional options and photo/video path selectors. Proxy URLs
-     * and special/incomplete routes keep the selective policy above.
+     * Legacy frontend links may carry a fragment and FxEmbed's Horizon viewer flag.
+     * Other frontend hosts and special routes keep the selective policy above.
      */
     private fun cleanCanonicalPermalink(url: String): String? {
         val uri = runCatching { URI(url) }.getOrNull() ?: return null
@@ -185,15 +186,20 @@ object TwitterCleaner : UrlCleaner {
         val host = uri.host?.lowercase(Locale.ROOT) ?: return null
         // An explicitly empty port also parses as -1; do not treat it as canonical.
         if (uri.port == -1 && !uri.rawAuthority.equals(host, ignoreCase = true)) return null
-        if (listOf(Constants.X_DOMAIN, Constants.TWITTER_DOMAIN).none { domain ->
+        val isLegacyFrontend = host == Constants.VXTWITTER_DOMAIN || host == Constants.FXTWITTER_DOMAIN
+        if (!isLegacyFrontend && listOf(Constants.X_DOMAIN, Constants.TWITTER_DOMAIN).none { domain ->
                 host == domain || host == "www.$domain" || host == "mobile.$domain" || host == "m.$domain"
             }) return null
         if (!postPath.matches(uri.rawPath.orEmpty())) return null
 
         val kept = uri.rawQuery.orEmpty().split('&').filter { pair ->
-            pair.substringBefore('=') in preserveParams
+            val rawKey = pair.substringBefore('=')
+            val key = if (isLegacyFrontend) URLDecoder.decode(rawKey, "UTF-8") else rawKey
+            key in preserveParams || (host == Constants.FXTWITTER_DOMAIN && key == "horizon")
         }
         val base = url.substringBefore('?').substringBefore('#')
-        return base + if (kept.isEmpty()) "" else "?" + kept.joinToString("&")
+        val query = if (kept.isEmpty()) "" else "?" + kept.joinToString("&")
+        val fragment = if (isLegacyFrontend && uri.rawFragment != null) "#" + uri.rawFragment else ""
+        return base + query + fragment
     }
 }

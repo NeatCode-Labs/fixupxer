@@ -23,14 +23,14 @@ android {
         applicationId = "com.fixupxer"
         minSdk = 21
         targetSdk = 36
-        versionCode = 65
-        versionName = "2.11.3"
+        versionCode = 66
+        versionName = "2.11.4"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         
         // Add build config fields
-        buildConfigField("String", "VERSION_NAME", "\"2.11.3\"")
-        buildConfigField("int", "VERSION_CODE", "65")
+        buildConfigField("String", "VERSION_NAME", "\"2.11.4\"")
+        buildConfigField("int", "VERSION_CODE", "66")
     }
 
     signingConfigs {

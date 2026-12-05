@@ -7,7 +7,7 @@
 <h3 align="center">Cleaner links. X readers without an account. Better previews in your chats.</h3>
 
 <p align="center">
-  <a href="https://github.com/NeatCode-Labs/fixupxer/releases/tag/v2.11.3"><img src="https://img.shields.io/badge/version-2.11.3-blue?style=flat-square" alt="Version 2.11.3"></a>
+  <a href="https://github.com/NeatCode-Labs/fixupxer/releases/tag/v2.11.4"><img src="https://img.shields.io/badge/version-2.11.4-blue?style=flat-square" alt="Version 2.11.4"></a>
   <a href="https://developer.android.com/about/versions/lollipop"><img src="https://img.shields.io/badge/Android-5.0+-3DDC84?style=flat-square&amp;logo=android&amp;logoColor=white" alt="Android 5.0 or newer"></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-GPL--3.0--or--later-blue?style=flat-square" alt="GPL-3.0-or-later license"></a>
   <a href="PRIVACY_POLICY.md"><img src="https://img.shields.io/badge/network%20permissions-none-success?style=flat-square" alt="No network permissions"></a>
@@ -203,11 +203,13 @@ Reddit, Amazon, YouTube, Substack, Google Search, Google Maps, Google Store,
 Wikipedia, Threads, Twitch, Spotify, Pinterest, Snapchat, WhatsApp, Medium,
 Bing, DuckDuckGo, eBay, Netflix, AliExpress, Bilibili, The Guardian, and
 The New York Times. A universal cleaner removes proven common tracking
-parameters from other websites. Complete first-party X/Twitter post links also
-lose newly named sharing parameters while retaining supported functional options
-and photo/video path selection. Reddit post and comment links drop extra query
-fields while keeping comment focus, thread controls, translation and anchors. Special routes and proxy options keep selective
-cleanup.
+parameters from other websites. Complete post links on X/Twitter,
+`vxtwitter.com` and `fxtwitter.com` lose newly named sharing parameters while
+retaining supported options and photo/video selection. The two frontend hosts
+also keep fragment anchors, and `fxtwitter.com` keeps `horizon`. Reddit post and
+comment links drop extra query fields while keeping comment focus, thread
+controls, translation and anchors. Special routes and other proxies continue to
+use selective cleanup.
 
 Curated offline redirect unwrapping handles Facebook `l.php`, LinkedIn
 `/safety/go`, YouTube `/redirect`, Google Ads `pagead/aclk`, Reddit Mail,

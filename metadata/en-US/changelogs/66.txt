@@ -1,0 +1,2 @@
+• Remove changing sharing parameters from vxTwitter and FxTwitter post links.
+• Keep photo/video selection, fragment links and supported options such as FxTwitter’s Horizon viewer flag.

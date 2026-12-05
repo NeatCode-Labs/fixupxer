@@ -514,15 +514,15 @@ class BidirectionalConversionTest {
     @Test
     fun testProxyUrlWithFragment() {
         runBlocking {
-            // Proxy-specific options retain the selective cleanup contract.
+            // FxEmbed viewer options and fragments survive legacy host conversion.
             preferencesManager.setConvertTwitterEnabled(true)
             delay(100)
             
-            launchShareActivityWithText("https://fxtwitter.com/user/status/123456789#reply")
+            launchShareActivityWithText("https://fxtwitter.com/user/status/123456789?a=opaque&s=46&horizon#reply")
             awaitAssertion {
                 // Should convert and preserve fragment
                 onView(withId(R.id.textViewProcessedUrl))
-                    .check(matches(withText("https://fixupx.com/user/status/123456789#reply")))
+                    .check(matches(withText("https://fixupx.com/user/status/123456789?horizon#reply")))
             }
         }
     }

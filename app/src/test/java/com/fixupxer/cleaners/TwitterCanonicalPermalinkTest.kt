@@ -73,9 +73,47 @@ class TwitterCanonicalPermalinkTest {
     }
 
     @Test
+    fun `legacy frontend status links remove reported and future share fields`() {
+        for (host in listOf("vxtwitter.com", "fxtwitter.com", "FXTWITTER.COM")) {
+            val base = "https://$host/sample_user/status/123456789"
+            for (suffix in listOf("", "/", "/photo/2", "/video/1/")) {
+                val url = "$base$suffix"
+                for (query in listOf("?a=example-share-tag&s=46", "?rotating=1&rotating=2", "?")) {
+                    val result = TwitterCleaner.clean(url + query)
+                    assertEquals(url, result)
+                    assertEquals(result, TwitterCleaner.clean(result))
+                }
+            }
+        }
+    }
+
+    @Test
+    fun `legacy links keep viewer options and the raw fragment`() {
+        val fx = "https://fxtwitter.com/u/status/123"
+        val vx = "https://vxtwitter.com/u/status/123"
+        val controls = "horizon&hori%7Aon=1&lang=hr&theme=dark"
+        assertEquals("$fx?$controls#reply%2F2", TwitterCleaner.clean("$fx?$controls&s=46#reply%2F2"))
+        assertEquals("$vx?lang=hr&theme=dark#reply%2F2", TwitterCleaner.clean("$vx?$controls#reply%2F2"))
+        assertEquals("$fx#?a=fragment", TwitterCleaner.clean("$fx?s=46#?a=fragment"))
+    }
+
+    @Test
+    fun `special frontend routes and media keep their own options`() {
+        for (host in listOf("fxtwitter.com", "vxtwitter.com")) {
+            for (path in listOf("/search", "/u/status/", "/u/status/0", "/u/status/12.mp4",
+                "/u/status/12/2", "/u/status/12/fr", "/u/status/12/p2")) {
+                val base = "https://$host$path"
+                assertEquals("$base?name=orig&future=keep#reply",
+                    TwitterCleaner.clean("$base?name=orig&future=keep&s=46#reply"))
+            }
+        }
+    }
+
+    @Test
     fun `proxies lookalikes and unexpected authorities keep their own options`() {
         listOf(
-            "https://fixupx.com", "https://fxtwitter.com", "https://vxtwitter.com",
+            "https://fixupx.com", "https://d.fxtwitter.com", "https://api.vxtwitter.com",
+            "https://fxtwitter.com.invalid", "https://user@vxtwitter.com", "https://fxtwitter.com:8443",
             "https://xcancel.com", "https://farside.link/nitter", "https://other.x.com",
             "https://x.com.example.org", "https://notx.com", "https://example.org",
             "https://user@x.com", "https://x.com:8443", "https://x.com:",

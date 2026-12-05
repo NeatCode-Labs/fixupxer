@@ -1,3 +1,13 @@
+# FixupXer v2.11.4 - Cleaner vxTwitter and FxTwitter post links
+
+December 5, 2026 · Version code 66
+
+- Remove changing sharing parameters from complete post links on `vxtwitter.com` and `fxtwitter.com`.
+- Keep photo/video selection, fragments and supported options such as FxTwitter’s `horizon` viewer flag.
+- Special paths and frontend subdomains continue to use selective cleanup.
+
+---
+
 # FixupXer v2.11.3 - Cleaner Reddit permalinks
 
 - Share a Reddit post or comment without passing along browser-check tokens or newly named sharing parameters. The post or comment stays at its original path.

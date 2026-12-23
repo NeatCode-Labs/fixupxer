@@ -8,6 +8,19 @@
 - Coverage spans offline Facebook `/flx/warn` redirect unwrapping (`facebook.com`, `www.facebook.com`, `m.facebook.com`, `web.facebook.com`) alongside `l.facebook.com/l.php` and `lm.facebook.com/l.php`, native-app routing exclusions for redirect/link-shim endpoints (`l.facebook.com`, `lm.facebook.com`, Facebook `/l.php` and `/flx/warn`, `l.instagram.com`, LinkedIn `/safety/go`, YouTube/`youtu.be` `/redirect`, including percent-encoded path forms), and Browser Mode `NativeBounceGuard` (referrer fast-path, caller-agnostic burst caps, TTL refresh on repeated bounces, and suppression across Priority, Remembered Route, and Ask-remember candidate flows without deleting saved routes).
 - Syncs the MIT-licensed declarative rules catalog (`catalog/rules-catalog.json`) with offline deterministic Gradle codegen; zero Android permissions and 100% offline processing remain unchanged. No database schema migration was required.
 
+### Signed release verification
+
+- GitHub APK SHA-256 `4700ce6731b29fe2e9b8e3e0cb1e4f2ab9228b7b7c3c06f72d3e4d68eed4e18f` (built from fresh clone of mirror tag `v2.11.6` @ `ab5b30b7b0166954087baee949de264ceeec3f65`; no Play dependency metadata, ownership token, or baseline profile).
+- Play AAB SHA-256 `09d21df019c45587c8a89efc18d3c6fdb1471b72f1f7b8585cb3a6dba6d7e79d` (built from root commit `7ffb78fb2d892537068ce3fc2a02b91bd9bebe45`).
+- Play universal APK SHA-256 `8ba6a1cd12540d73f2566b012b3d3d5fea9e2fef00c34c7a69eb6d9ebc4c0c2f`.
+- The root Play bundle and fresh-clone GitHub APK contain package `com.fixupxer`, version `2.11.6` (`68`), minSdk `21`, targetSdk `36`, and zero requested permissions. Release signing matched the project certificate (`78:E3:69:50:96:3A:98:EA:39:FE:30:B9:55:C2:73:64:E1:87:FE:CA:85:A1:AF:6A:D1:09:87:D1:5F:18:EC:2F`).
+- The independent Linux F-Droid build used upstream `fdroiddata` revision `726ef566128cc4c14963429c84311873cf2c4132` and recipe SHA-256 `a216bb96ee16a4572686d1538f2bc4aaa98e091c22976ae9f9558154e37dd803` (unsigned APK SHA-256 `a569e77332a7966be8c39006690e1562975d6828b7403f940c5e934295120463`). `fdroidserver.common.verify_apks` passed, and after signature copying the APK matched the GitHub APK byte for byte (`4700ce6731b29fe2e9b8e3e0cb1e4f2ab9228b7b7c3c06f72d3e4d68eed4e18f`).
+- The signed mirror APK and AAB-derived Play universal APK passed all four clean/upgrade scenarios on API 35 (32/32 assertions). Upgrades from `2.11.5` (`67`) preserved Light theme and Left-hand settings; `2.11.5` left `m.facebook.com/flx/warn/` wrapped while both `2.11.6` builds unwrapped the real `/flx/warn/` link to `https://dizavikend.hr/`, preserved external `?s=`/`?variant=` parameters, unwrapped `l.facebook.com/l.php`, kept unsafe `javascript:` targets wrapped, and emitted zero release Logcat lines.
+
+### Distribution on December 23, 2026
+
+[GitHub v2.11.6](https://github.com/NeatCode-Labs/fixupxer/releases/tag/v2.11.6) was published at 2026-12-23T17:44:38Z with remote asset digest matching the verified local APK. Google Play Console accepted the `2.11.6` (`68`) Production release for a 100% rollout across all 178 targeted countries/regions (`21,603` supported Android devices); Publishing overview and Production track show `In review` with Managed publishing off (`v2.11.5` remains live until review completes and auto-publishes). F-Droid auto-update will pick up tag `v2.11.6` on its own build schedule.
+
 ## v2.11.5 / 67 - Pipeline, security and reliability hardening - December 23, 2026
 
 - Full debug and release unit suites passed with 997 tests each (zero failures, errors, or skips).

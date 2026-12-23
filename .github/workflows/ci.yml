@@ -66,7 +66,7 @@ jobs:
           # 5. Every Kotlin source file must carry the GPL-3.0-or-later SPDX header.
           for kt in sorted((root / "app/src").rglob("*.kt")):
               head = "\n".join(kt.read_text(encoding="utf-8").splitlines()[:5])
-              if not re.search(r"SPDX-License-Identifier:\s*GPL-3\.0-or-later", head):
+              if not re.search(r"SPDX-License-" r"Identifier:\s*GPL-3\.0-or-later", head):
                   errors.append(f"Missing GPL-3.0-or-later SPDX header: {kt}")
 
           # 6. F-Droid Fastlane metadata character limits.

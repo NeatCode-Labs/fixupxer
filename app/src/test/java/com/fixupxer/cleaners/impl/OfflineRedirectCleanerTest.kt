@@ -46,6 +46,14 @@ class OfflineRedirectCleanerTest {
                 "https://example.com/facebook",
             "https://lm.facebook.com/l.php?u=https%3A%2F%2Fexample.com%2Fmobile" to
                 "https://example.com/mobile",
+            "https://facebook.com/flx/warn?u=https%3A%2F%2Fexample.com%2Fwarn-root" to
+                "https://example.com/warn-root",
+            "https://www.facebook.com/flx/warn/?u=https%3A%2F%2Fexample.com%2Fwarn-www" to
+                "https://example.com/warn-www",
+            "https://m.facebook.com/flx/warn/?u=https%3A%2F%2Fexample.com%2Fwarn-mobile&h=AUB123" to
+                "https://example.com/warn-mobile",
+            "https://web.facebook.com/flx/warn?u=https%3A%2F%2Fexample.com%2Fwarn-web&h=AUB456" to
+                "https://example.com/warn-web",
             "https://www.linkedin.com/safety/go?url=https%3A%2F%2Fexample.com%2Flinkedin" to
                 "https://example.com/linkedin",
             "https://m.youtube.com/redirect?q=https%3A%2F%2Fexample.com%2Fyoutube" to
@@ -80,6 +88,10 @@ class OfflineRedirectCleanerTest {
             "https://go.bsky.app.evil.com/redirect?u=https%3A%2F%2Fexample.com",
             "https://notclick.redditmail.com/CL0/https%3A%2F%2Fexample.com",
             "https://l.facebook.com/l.phpx?u=https%3A%2F%2Fexample.com",
+            "https://m.facebook.com/flx/warnx?u=https%3A%2F%2Fexample.com",
+            "https://m.facebook.com/flx/warn/extra?u=https%3A%2F%2Fexample.com",
+            "https://sub.facebook.com/flx/warn/?u=https%3A%2F%2Fexample.com",
+            "https://m.facebook.com.evil.com/flx/warn/?u=https%3A%2F%2Fexample.com",
             "https://youtube.com/redirectx?q=https%3A%2F%2Fexample.com",
             "https://target.georiot.com.evil.com/Proxy.ashx?GR_URL=https%3A%2F%2Fexample.com",
             "https://notclick.linksynergy.com/link?murl=https%3A%2F%2Fexample.com",
@@ -217,6 +229,38 @@ class OfflineRedirectCleanerTest {
             "%3Futm_source%3Dmail%26keep%3Dvalue"
 
         assertEquals("https://example.com/article?keep=value", cleanerService.deepClean(input))
+    }
+
+    @Test
+    fun `rejects target userinfo and internal whitespace`() {
+        val inputs = listOf(
+            "https://m.facebook.com/flx/warn/?u=https%3A%2F%2Ftrusted.com%40evil.com%2F",
+            "https://l.facebook.com/l.php?u=https%3A%2F%2Fuser%3Apass%40example.com%2F",
+            "https://m.facebook.com/flx/warn/?u=https%3A%2F%2Fexample.com%2Fbad%20space",
+            "https://m.facebook.com/flx/warn/?U=https%3A%2F%2Fexample.com%2F",
+            "https://m.facebook.com/flx/warn/?%75=https%3A%2F%2Fexample.com%2F",
+            "https://m.facebook.com/flx/warn/?u=javascript%3Aalert%281%29&u=https%3A%2F%2Fexample.com%2F"
+        )
+
+        inputs.forEach { input -> assertEquals(input, OfflineRedirectCleaner.clean(input)) }
+    }
+
+    @Test
+    fun `deep clean unwraps real facebook flx warn link and strips nested fbclid`() {
+        val input = "https://m.facebook.com/flx/warn/" +
+            "?u=https%3A%2F%2Fdizavikend.hr%2F%3Ffbclid%3DIwZXh0bgNhZW0CMTAAcGRvZg" +
+            "&h=AUBtvqmPExwWzs3EKujufsCS&cah=2&rwtsid=RbaT9gHLe1Fu6eN1h"
+
+        assertEquals("https://dizavikend.hr/", cleanerService.deepClean(input))
+    }
+
+    @Test
+    fun `deep clean preserves non-facebook functional params after flx warn unwrap`() {
+        val input = "https://m.facebook.com/flx/warn/" +
+            "?u=https%3A%2F%2Fshop.example%2Fitem%3Fs%3Dlarge%26variant%3Dblue%26fbclid%3Ddrop" +
+            "&h=AUB123"
+
+        assertEquals("https://shop.example/item?s=large&variant=blue", cleanerService.deepClean(input))
     }
 
     @Test

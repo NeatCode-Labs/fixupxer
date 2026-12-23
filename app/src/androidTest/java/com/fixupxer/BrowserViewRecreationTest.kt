@@ -37,6 +37,7 @@ import com.fixupxer.data.database.UrlHistoryEntity
 import com.fixupxer.backup.SettingsSnapshot
 import com.fixupxer.processing.BrowserFrontendPreference
 import com.fixupxer.utils.BrowserModeUtils
+import com.fixupxer.utils.NativeBounceGuard
 import com.fixupxer.utils.ProxyPlatform
 import com.fixupxer.utils.ProxyRoster
 import kotlinx.coroutines.flow.first
@@ -77,6 +78,7 @@ class BrowserViewRecreationTest {
         originalHistory = runBlocking { database.urlHistoryDao().getAllHistory().first() }
 
         ProxyRoster.reset()
+        NativeBounceGuard.reset()
         ProxyPlatform.entries.forEach(preferencesManager::restoreBuiltIns)
         check(
             preferencesManager.saveBrowserFrontendPreferences(

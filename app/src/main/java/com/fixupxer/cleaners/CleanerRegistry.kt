@@ -228,6 +228,7 @@ class CleanerRegistry @Inject constructor() {
                 addDomainAssociation(targetMap, Constants.SUBSTACK_DOMAIN, cleaner)
             }
             "offline_redirect" -> {
+                addDomainAssociation(targetMap, Constants.FACEBOOK_DOMAIN, cleaner)
                 addDomainAssociation(targetMap, Constants.FACEBOOK_LINK_SHIM_DOMAIN, cleaner)
                 addDomainAssociation(targetMap, Constants.FACEBOOK_MOBILE_LINK_SHIM_DOMAIN, cleaner)
                 addDomainAssociation(targetMap, Constants.LINKEDIN_DOMAIN, cleaner)

@@ -1,3 +1,22 @@
+# FixupXer v2.11.6 - Facebook /flx/warn unwrapping and native-app anti-loop guard
+
+December 23, 2026 · Version code 68
+
+- Unwrap Facebook `/flx/warn` warning-interstitial redirects (`facebook.com`, `www.facebook.com`, `m.facebook.com`, `web.facebook.com`) entirely offline in addition to `l.facebook.com/l.php` and `lm.facebook.com/l.php`, then clean the extracted destination URL (for example removing nested `fbclid` while preserving functional parameters). Like LinkedIn `/safety/go`, unwrapping bypasses the platform's external-link warning interstitial.
+- Exclude outbound redirect and link-shim endpoints (`l.facebook.com`, `lm.facebook.com`, Facebook `/l.php` and `/flx/warn`, `l.instagram.com`, LinkedIn `/safety/go`, and YouTube/youtu.be `/redirect`, including percent-encoded path forms) from native-app routing so malformed or non-extractable wrappers stay in the browser instead of triggering native-app handoffs.
+- Add an in-memory monotonic `NativeBounceGuard` in Browser Mode that detects rapid native-app ping-pong bounces (via referrer fast-path plus caller-agnostic burst caps across query/path mutations and multi-client retries), temporarily suppresses only the bouncing package(s) without deleting remembered routes, and falls back cleanly to the browser.
+- Sync the MIT-licensed declarative rules catalog (`catalog/rules-catalog.json`) with offline deterministic Gradle codegen and REUSE 3.3 compliance; zero Android permissions and 100% offline processing remain unchanged.
+
+### Technical Details
+
+- Minimum Android: 5.0 (API 21)
+- Target Android: 16 (API 36)
+- Version Code: 68
+- versionName: 2.11.6
+- Release verification and distribution status: BUILD_REPORT.md.
+
+---
+
 # FixupXer v2.11.5 - Pipeline, security and reliability hardening
 
 December 23, 2026 · Version code 67

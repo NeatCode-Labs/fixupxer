@@ -70,6 +70,12 @@ SPDX-FileCopyrightText = "2020-2026 NeatCode Labs"
 SPDX-License-Identifier = "GPL-3.0-or-later"
 
 [[annotations]]
+path = ["catalog/**"]
+precedence = "override"
+SPDX-FileCopyrightText = "2020-2026 NeatCode Labs"
+SPDX-License-Identifier = "MIT"
+
+[[annotations]]
 path = ["NOTICE"]
 precedence = "override"
 SPDX-FileCopyrightText = "2020-2026 NeatCode Labs; 2009 The Go Authors"

@@ -13,6 +13,8 @@ package com.fixupxer.utils
 
 import com.fixupxer.processing.PlatformDomainConverter
 import com.fixupxer.processing.UrlNormalizer
+import com.fixupxer.rules.RuleRedirectCodec
+import java.util.Locale
 
 /**
  * Pure JVM-safe host → native Android package mapping for cleaned URLs.
@@ -37,6 +39,13 @@ object NativeAppMapping {
             return NativeAppDecision(null, "privacy_reader")
         }
 
+        if ((UrlNormalizer.hostMatchesDomain(host, Constants.YOUTUBE_DOMAIN) ||
+                UrlNormalizer.hostMatchesDomain(host, Constants.YOUTUBE_SHORT_DOMAIN)) &&
+            isYouTubeRedirectPath(url)
+        ) {
+            return NativeAppDecision(null, "redirect_wrapper")
+        }
+
         if (UrlNormalizer.hostMatchesDomain(host, Constants.YOUTUBE_DOMAIN) ||
             UrlNormalizer.hostMatchesDomain(host, Constants.YOUTUBE_SHORT_DOMAIN) ||
             ProxyRoster.allKnownDomains(ProxyPlatform.YOUTUBE).any {
@@ -51,11 +60,11 @@ object NativeAppMapping {
                 NativeAppDecision("com.instagram.android")
             isTwitterNativeHost(host) ->
                 NativeAppDecision("com.twitter.android")
-            UrlNormalizer.hostMatchesDomain(host, Constants.FACEBOOK_DOMAIN) ->
+            isFacebookNativeUrl(url, host) ->
                 NativeAppDecision("com.facebook.katana")
             isRedditNativeHost(host) ->
                 NativeAppDecision("com.reddit.frontpage")
-            UrlNormalizer.hostMatchesDomain(host, Constants.LINKEDIN_DOMAIN) ->
+            isLinkedInNativeUrl(url, host) ->
                 NativeAppDecision("com.linkedin.android")
             UrlNormalizer.hostMatchesDomain(host, Constants.AMAZON_DOMAIN) ||
                 UrlNormalizer.hostMatchesDomain(host, Constants.AMAZON_SHORT_DOMAIN) ->
@@ -109,14 +118,59 @@ object NativeAppMapping {
         return false
     }
 
-    private fun isGoogleAppUrl(url: String, host: String): Boolean {
-        if (!UrlNormalizer.hostMatchesDomain(host, Constants.GOOGLE_DOMAIN)) return false
+    private fun rawPath(url: String): String {
         val authorityStart = url.indexOf("://").let { if (it >= 0) it + 3 else 0 }
         val pathStart = url.indexOfAny(charArrayOf('/', '?', '#'), authorityStart)
-        if (pathStart < 0 || url[pathStart] != '/') return false
+        if (pathStart < 0 || url[pathStart] != '/') return ""
         val pathEnd = url.indexOfAny(charArrayOf('?', '#'), pathStart)
             .let { if (it >= 0) it else url.length }
-        val path = url.substring(pathStart, pathEnd).lowercase()
+        return url.substring(pathStart, pathEnd)
+    }
+
+    private fun normalizedLowerPath(url: String): String =
+        rawPath(url).lowercase(Locale.ROOT)
+
+    private fun pathMatchesAnyRedirectPrefix(url: String, vararg prefixes: String): Boolean {
+        val raw = rawPath(url)
+        if (raw.isEmpty()) return false
+        val candidates = buildList {
+            add(raw.lowercase(Locale.ROOT))
+            if ('%' in raw) {
+                RuleRedirectCodec.strictPercentDecode(raw)?.lowercase(Locale.ROOT)?.let(::add)
+            }
+        }
+        return candidates.any { path ->
+            prefixes.any { prefix -> path == prefix || path.startsWith("$prefix/") }
+        }
+    }
+
+    private fun isYouTubeRedirectPath(url: String): Boolean =
+        pathMatchesAnyRedirectPrefix(url, "/redirect")
+
+    private fun isFacebookNativeUrl(url: String, host: String): Boolean {
+        if (!UrlNormalizer.hostMatchesDomain(host, Constants.FACEBOOK_DOMAIN)) return false
+        if (UrlNormalizer.hostMatchesDomain(host, Constants.FACEBOOK_LINK_SHIM_DOMAIN) ||
+            UrlNormalizer.hostMatchesDomain(host, Constants.FACEBOOK_MOBILE_LINK_SHIM_DOMAIN)
+        ) {
+            return false
+        }
+        if (pathMatchesAnyRedirectPrefix(url, "/l.php", "/flx/warn")) {
+            return false
+        }
+        return true
+    }
+
+    private fun isLinkedInNativeUrl(url: String, host: String): Boolean {
+        if (!UrlNormalizer.hostMatchesDomain(host, Constants.LINKEDIN_DOMAIN)) return false
+        if (pathMatchesAnyRedirectPrefix(url, "/safety/go")) {
+            return false
+        }
+        return true
+    }
+
+    private fun isGoogleAppUrl(url: String, host: String): Boolean {
+        if (!UrlNormalizer.hostMatchesDomain(host, Constants.GOOGLE_DOMAIN)) return false
+        val path = normalizedLowerPath(url)
         return path == "/search" ||
             path.startsWith("/search/") ||
             path == "/url" ||
@@ -124,6 +178,9 @@ object NativeAppMapping {
     }
 
     private fun isInstagramNativeHost(host: String): Boolean {
+        if (UrlNormalizer.hostMatchesDomain(host, Constants.INSTAGRAM_LINK_SHIM_DOMAIN)) {
+            return false
+        }
         if (UrlNormalizer.hostMatchesDomain(host, Constants.INSTAGRAM_DOMAIN)) return true
         val nativeBuiltIns = AlternativeFrontendCatalog.builtIn(ProxyPlatform.INSTAGRAM)
             .filter { it.role == FrontendRole.EMBED && it.allowNativeApp }

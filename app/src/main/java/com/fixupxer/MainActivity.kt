@@ -52,6 +52,7 @@ import com.fixupxer.utils.BrowserViewGate
 import com.fixupxer.utils.BrowserViewHandoffPolicy
 import com.fixupxer.utils.Constants
 import com.fixupxer.utils.InputValidator
+import com.fixupxer.utils.NativeBounceGuard
 import com.fixupxer.domain.repository.HistoryRepository
 import com.fixupxer.ui.dialogs.HistoryDialogHelper
 import com.fixupxer.ui.dialogs.LinkGuardDialogHelper
@@ -114,7 +115,7 @@ class MainActivity : BaseActivity() {
         }
 
         // Handle VIEW intent if present (browser mode)
-        handleViewIntentIfPresent(intent)
+        handleViewIntentIfPresent(intent, isRecreated = savedInstanceState != null)
 
         Timber.d("MainActivity onCreate completed")
     }
@@ -141,7 +142,11 @@ class MainActivity : BaseActivity() {
         handleViewIntentIfPresent(intent)
     }
     
-    private fun handleViewIntentIfPresent(intent: Intent?, retrying: Boolean = false) {
+    private fun handleViewIntentIfPresent(
+        intent: Intent?,
+        retrying: Boolean = false,
+        isRecreated: Boolean = false,
+    ) {
         if (intent?.action == Intent.ACTION_VIEW && intent.data != null) {
             browserRetryUrl = null
             binding.buttonProcess.setText(R.string.process_url)
@@ -152,6 +157,8 @@ class MainActivity : BaseActivity() {
 
             val uri = intent.data
             val scheme = uri?.scheme
+            // Read caller package synchronously before launching coroutines.
+            val callerPackage = if (retrying || isRecreated) null else extractCallerPackage(intent)
             
             Timber.d("VIEW intent received (scheme=$scheme)")
             
@@ -217,6 +224,7 @@ class MainActivity : BaseActivity() {
                                 processedUrl = completedTransaction.processedUrl,
                                 routingHost = completedTransaction.routingHost,
                                 originalUrl = originalUrl,
+                                callerPackage = callerPackage,
                                 isCurrent = current,
                             )
                             return@launch
@@ -245,6 +253,7 @@ class MainActivity : BaseActivity() {
                             processedUrl = result.url,
                             routingHost = result.routingHost,
                             originalUrl = originalUrl,
+                            callerPackage = callerPackage,
                             isCurrent = current,
                         )
                     } catch (e: kotlinx.coroutines.CancellationException) {
@@ -258,8 +267,33 @@ class MainActivity : BaseActivity() {
         }
     }
 
-    private fun dispatchBrowserPostClean(processedUrl: String, routingHost: String?, originalUrl: String, isCurrent: () -> Boolean) {
-        val postCleanRunner = PostCleanRunner(this, preferencesManager)
+    private fun extractCallerPackage(intent: Intent): String? = runCatching {
+        val referrerUri: Uri? = if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.LOLLIPOP_MR1) {
+            this.referrer
+        } else {
+            @Suppress("DEPRECATION")
+            intent.getParcelableExtra<Uri>(Intent.EXTRA_REFERRER)
+                ?: intent.getStringExtra("android.intent.extra.REFERRER_NAME")?.let(Uri::parse)
+        }
+        if (referrerUri?.scheme.equals("android-app", ignoreCase = true)) {
+            referrerUri?.host?.takeIf { it.isNotBlank() && it != packageName }
+        } else {
+            null
+        }
+    }.getOrNull()
+
+    private fun dispatchBrowserPostClean(
+        processedUrl: String,
+        routingHost: String?,
+        originalUrl: String,
+        callerPackage: String?,
+        isCurrent: () -> Boolean,
+    ) {
+        val suppressedNativePackages = NativeBounceGuard.evaluateSuppressedPackages(
+            urls = listOf(originalUrl, processedUrl),
+            callerPackage = callerPackage,
+        )
+        val postCleanRunner = PostCleanRunner(this, preferencesManager, suppressedNativePackages)
         activePostCleanRunner = postCleanRunner
         postCleanRunner.runGuarded(Uri.parse(processedUrl), routingHost, isCurrent) { outcome ->
             // Only a delivered action ends this transaction. Cancellation keeps

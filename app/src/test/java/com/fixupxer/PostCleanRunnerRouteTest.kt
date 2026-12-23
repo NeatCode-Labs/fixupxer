@@ -24,6 +24,7 @@ import androidx.appcompat.app.AppCompatActivity
 import com.fixupxer.backup.RememberedRoute
 import com.fixupxer.backup.RememberedRouteKind
 import com.fixupxer.cleaners.impl.InstagramCleaner
+import com.fixupxer.utils.NativeBounceGuard
 import com.fixupxer.utils.PostCleanRunner
 import com.fixupxer.utils.ProxyRoster
 import org.junit.After
@@ -51,6 +52,7 @@ class PostCleanRunnerRouteTest {
     @Before
     fun setup() {
         ProxyRoster.reset()
+        NativeBounceGuard.reset()
         context = RuntimeEnvironment.getApplication().applicationContext
         context.getSharedPreferences("FixupXerPrefs", Context.MODE_PRIVATE).edit().clear().commit()
         preferencesManager = PreferencesManager(context)
@@ -59,7 +61,10 @@ class PostCleanRunnerRouteTest {
     }
 
     @After
-    fun tearDown() = ProxyRoster.reset()
+    fun tearDown() {
+        ProxyRoster.reset()
+        NativeBounceGuard.reset()
+    }
 
     @Test
     fun `reader final uri skips native route without deleting it`() {
@@ -700,6 +705,106 @@ class PostCleanRunnerRouteTest {
         assertNull(shadowOf(activity).nextStartedActivity)
         val clipboard = activity.getSystemService(Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager
         assertEquals(uri.toString(), clipboard.primaryClip?.getItemAt(0)?.text?.toString())
+    }
+
+    @Test
+    fun `priority native then browser falls back to browser when native package is suppressed`() = withActivity { activity ->
+        val uri = Uri.parse("https://www.facebook.com/post/123")
+        registerViewTarget("com.facebook.katana", uri)
+        registerBrowser("com.brave.browser", uri)
+        preferencesManager.setPreferredBrowserPackage("com.brave.browser")
+        preferencesManager.setActionMode(PreferencesManager.ACTION_MODE_PRIORITY)
+        preferencesManager.setActionPriority(
+            listOf(PreferencesManager.ACTION_NATIVE_APP, PreferencesManager.ACTION_BROWSER),
+        )
+        val outcomes = mutableListOf<PostCleanRunner.Outcome>()
+
+        PostCleanRunner(
+            activity,
+            preferencesManager,
+            suppressedNativePackages = setOf("com.facebook.katana"),
+        ).runGuarded(uri, "facebook.com", { true }, outcomes::add)
+
+        assertEquals(listOf(PostCleanRunner.Outcome.SUCCESS), outcomes)
+        assertEquals("com.brave.browser", shadowOf(activity).nextStartedActivity?.`package`)
+    }
+
+    @Test
+    fun `priority native only reports FAILED when native package is suppressed`() = withActivity { activity ->
+        val uri = Uri.parse("https://www.facebook.com/post/123")
+        registerViewTarget("com.facebook.katana", uri)
+        registerBrowser("com.brave.browser", uri)
+        preferencesManager.setPreferredBrowserPackage("com.brave.browser")
+        preferencesManager.setActionMode(PreferencesManager.ACTION_MODE_PRIORITY)
+        preferencesManager.setActionPriority(listOf(PreferencesManager.ACTION_NATIVE_APP))
+        val outcomes = mutableListOf<PostCleanRunner.Outcome>()
+
+        PostCleanRunner(
+            activity,
+            preferencesManager,
+            suppressedNativePackages = setOf("com.facebook.katana"),
+        ).runGuarded(uri, "facebook.com", { true }, outcomes::add)
+
+        assertEquals(listOf(PostCleanRunner.Outcome.FAILED), outcomes)
+        assertNull(shadowOf(activity).nextStartedActivity)
+    }
+
+    @Test
+    fun `suppressed remembered native route is skipped without deleting and excluded from remember candidates`() = withActivity { activity ->
+        val uri = Uri.parse("https://www.facebook.com/post/123")
+        registerViewTarget("com.facebook.katana", uri)
+        registerBrowser("com.brave.browser", uri)
+        preferencesManager.setBrowserModeEnabled(true)
+        preferencesManager.setActionMode(PreferencesManager.ACTION_MODE_ASK)
+        preferencesManager.setRememberedRoute(
+            "www.facebook.com",
+            RememberedRoute(RememberedRouteKind.NATIVE, "com.facebook.katana"),
+        )
+        val suppressedRunner = PostCleanRunner(
+            activity,
+            preferencesManager,
+            suppressedNativePackages = setOf("com.facebook.katana"),
+        )
+
+        assertFalse(suppressedRunner.tryRememberedRoute(uri, "www.facebook.com"))
+        assertNotNull(preferencesManager.getRememberedRoute("www.facebook.com"))
+        val candidates = suppressedRunner.buildRememberCandidates(uri)
+        assertTrue(candidates.none { it.packageName == "com.facebook.katana" })
+        assertTrue(candidates.any { it.packageName == "com.brave.browser" })
+    }
+
+    @Test
+    fun `browser launches do not trip native bounce guard`() = withActivity { activity ->
+        val uri = Uri.parse("https://www.facebook.com/post/123")
+        registerBrowser("com.brave.browser", uri)
+        preferencesManager.setPreferredBrowserPackage("com.brave.browser")
+        preferencesManager.setActionMode(PreferencesManager.ACTION_MODE_PRIORITY)
+        preferencesManager.setActionPriority(listOf(PreferencesManager.ACTION_BROWSER))
+
+        repeat(5) {
+            val outcomes = mutableListOf<PostCleanRunner.Outcome>()
+            PostCleanRunner(activity, preferencesManager)
+                .runGuarded(uri, "facebook.com", { true }, outcomes::add)
+            assertEquals(listOf(PostCleanRunner.Outcome.SUCCESS), outcomes)
+        }
+        assertFalse(NativeBounceGuard.isBlockedForAutomaticLaunch("com.facebook.katana", uri.toString()))
+        assertFalse(NativeBounceGuard.isBlockedForAutomaticLaunch("com.brave.browser", uri.toString()))
+    }
+
+    @Test
+    fun `remember candidates also exclude packages blocked by live bounce guard burst cap`() = withActivity { activity ->
+        val uri = Uri.parse("https://www.facebook.com/post/123")
+        registerViewTarget("com.facebook.katana", uri)
+        registerBrowser("com.brave.browser", uri)
+
+        // Trip global burst cap without passing a pre-populated suppressedNativePackages snapshot.
+        NativeBounceGuard.recordNativeLaunch("app.one", "https://example.com/1")
+        NativeBounceGuard.recordNativeLaunch("app.two", "https://example.com/2")
+        NativeBounceGuard.recordNativeLaunch("app.three", "https://example.com/3")
+
+        val candidates = PostCleanRunner(activity, preferencesManager).buildRememberCandidates(uri)
+        assertTrue(candidates.none { it.packageName == "com.facebook.katana" })
+        assertTrue(candidates.any { it.packageName == "com.brave.browser" })
     }
 
     private fun latestDialog() = ShadowDialog.getLatestDialog() as androidx.appcompat.app.AlertDialog

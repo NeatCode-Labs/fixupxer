@@ -139,6 +139,49 @@ class NativeLaunchResolverTest {
         assertNull(NativeLaunchResolver.resolve("https://threads.net/@user/post/1"))
     }
 
+    @Test
+    fun `redirect and link-shim endpoints never route to native apps`() {
+        listOf(
+            "https://l.facebook.com/l.php?u=invalid",
+            "https://lm.facebook.com/l.php?u=invalid",
+            "https://m.facebook.com/flx/warn/?u=invalid",
+            "https://www.facebook.com/flx/warn?u=invalid",
+            "https://facebook.com/l.php?u=invalid",
+            "https://l.instagram.com/?u=https%3A%2F%2Fexample.com",
+            "https://www.linkedin.com/safety/go?url=invalid",
+            "https://www.youtube.com/redirect?q=invalid",
+            "https://m.youtube.com/redirect/?q=invalid",
+            "https://youtu.be/redirect?q=invalid",
+            "https://m.facebook.com/flx/%77arn/?u=invalid",
+            "https://facebook.com/l%2Ephp?u=invalid",
+            "https://www.linkedin.com/safety/%67o?url=invalid",
+            "https://www.youtube.com/%72edirect?q=invalid",
+        ).forEach { url ->
+            assertNull("Redirect wrapper must not route natively: $url", NativeLaunchResolver.resolve(url))
+        }
+
+        // Normal Facebook, LinkedIn, Instagram, and YouTube pages still resolve natively.
+        assertResolution(
+            finalUrl = "https://www.facebook.com/zuck/posts/123",
+            expectedUri = "https://www.facebook.com/zuck/posts/123",
+            expectedPackages = listOf("com.facebook.katana"),
+        )
+        assertResolution(
+            finalUrl = "https://www.linkedin.com/in/example/",
+            expectedUri = "https://www.linkedin.com/in/example/",
+            expectedPackages = listOf("com.linkedin.android"),
+        )
+        assertResolution(
+            finalUrl = "https://www.youtube.com/watch?v=dQw4w9WgXcQ",
+            expectedUri = "https://www.youtube.com/watch?v=dQw4w9WgXcQ",
+            expectedPackages = listOf(
+                "app.revanced.android.youtube",
+                "app.morphe.android.youtube",
+                "com.google.android.youtube",
+            ),
+        )
+    }
+
     private fun assertResolution(
         finalUrl: String,
         expectedUri: String,

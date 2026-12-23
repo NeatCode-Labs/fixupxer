@@ -1,0 +1,612 @@
+{
+  "schemaVersion": 1,
+  "license": "MIT",
+  "description": "Canonical declarative URL cleaning and embed-frontend catalog shared across FixupXer Android (build-time codegen, 100% offline), FixupXer Telegram Bot, and fixupxer.com.",
+  "generalTracking": {
+    "params": [
+      "utm_source",
+      "utm_medium",
+      "utm_campaign",
+      "utm_term",
+      "utm_content",
+      "utm_id",
+      "utm_name",
+      "utm_reader",
+      "utm_brand",
+      "utm_pubreferrer",
+      "utm_swu",
+      "utm_viz_id",
+      "utm_referrer",
+      "utm_social",
+      "utm_social-type",
+      "utm_source_platform",
+      "utm_creative_format",
+      "utm_marketing_tactic",
+      "fbclid",
+      "gclid",
+      "gclsrc",
+      "gad_source",
+      "dclid",
+      "twclid",
+      "msclkid",
+      "gad_campaignid",
+      "srsltid",
+      "ttclid",
+      "li_fat_id",
+      "sccid",
+      "rdt_cid",
+      "ef_id",
+      "s_kwcid",
+      "yclid",
+      "gbraid",
+      "wbraid",
+      "ko_click_id",
+      "epik",
+      "_ga",
+      "_gl",
+      "_hsenc",
+      "_hsmi",
+      "__hssc",
+      "__hstc",
+      "__hsfp",
+      "hsctatracking",
+      "mc_cid",
+      "mc_eid",
+      "_openstat",
+      "_ke",
+      "_kx",
+      "__s",
+      "vgo_ee",
+      "rb_clickid",
+      "_bta_tid",
+      "_bta_c",
+      "ml_subscriber",
+      "ml_subscriber_hash",
+      "oly_anon_id",
+      "oly_enc_id",
+      "vero_conv",
+      "vero_id",
+      "wickedid",
+      "irclickid",
+      "irgwc",
+      "sscid",
+      "zanpid",
+      "sharedid",
+      "ranmid",
+      "raneaid",
+      "ransiteid",
+      "shareasale_site_id",
+      "shareasale_user_id",
+      "spjobid",
+      "spmailingid",
+      "spreportid",
+      "spuserid",
+      "__twitter_impression",
+      "mkt_tok",
+      "sfmc_activityid",
+      "guccounter",
+      "guce_referrer",
+      "guce_referrer_sig"
+    ],
+    "prefixes": [
+      "pk_",
+      "mtm_",
+      "matomo_",
+      "piwik_",
+      "wt.",
+      "wt_",
+      "itm_",
+      "elq",
+      "xtor",
+      "at_"
+    ],
+    "stripFragmentPrefixes": [
+      "Echobox="
+    ]
+  },
+  "platformParameterRules": [
+    {
+      "id": "guardian",
+      "displayName": "The Guardian",
+      "category": "NEWS_MEDIA",
+      "domains": [
+        "theguardian.com",
+        "www.theguardian.com"
+      ],
+      "removeKeys": [
+        "cmp"
+      ],
+      "removePrefixes": [],
+      "preserveKeys": [],
+      "includeSubdomains": false,
+      "ignoreKeyCase": true
+    },
+    {
+      "id": "nytimes",
+      "displayName": "The New York Times",
+      "category": "NEWS_MEDIA",
+      "domains": [
+        "nytimes.com",
+        "www.nytimes.com"
+      ],
+      "removeKeys": [
+        "smid"
+      ],
+      "removePrefixes": [],
+      "preserveKeys": [],
+      "includeSubdomains": false,
+      "ignoreKeyCase": false
+    },
+    {
+      "id": "wikipedia",
+      "displayName": "Wikipedia",
+      "category": "NEWS_MEDIA",
+      "domains": [
+        "wikipedia.org"
+      ],
+      "removeKeys": [
+        "wprov"
+      ],
+      "removePrefixes": [],
+      "preserveKeys": [],
+      "includeSubdomains": true,
+      "ignoreKeyCase": false
+    },
+    {
+      "id": "threads",
+      "displayName": "Threads",
+      "category": "SOCIAL_MEDIA",
+      "domains": [
+        "threads.net",
+        "threads.com"
+      ],
+      "removeKeys": [
+        "igshid",
+        "xmt"
+      ],
+      "removePrefixes": [],
+      "preserveKeys": [],
+      "includeSubdomains": true,
+      "ignoreKeyCase": false
+    },
+    {
+      "id": "twitch",
+      "displayName": "Twitch",
+      "category": "VIDEO_PLATFORMS",
+      "domains": [
+        "twitch.tv"
+      ],
+      "removeKeys": [
+        "tt_medium",
+        "tt_content"
+      ],
+      "removePrefixes": [],
+      "preserveKeys": [],
+      "includeSubdomains": true,
+      "ignoreKeyCase": false
+    },
+    {
+      "id": "spotify",
+      "displayName": "Spotify",
+      "category": "OTHER",
+      "domains": [
+        "spotify.com"
+      ],
+      "botExtraDomains": [
+        "open.spotify.com",
+        "spotify.link"
+      ],
+      "removeKeys": [
+        "si",
+        "dl_branch",
+        "dl_mobileapp"
+      ],
+      "removePrefixes": [],
+      "preserveKeys": [
+        "context",
+        "uri"
+      ],
+      "includeSubdomains": true,
+      "ignoreKeyCase": false
+    },
+    {
+      "id": "pinterest",
+      "displayName": "Pinterest",
+      "category": "SOCIAL_MEDIA",
+      "domains": [
+        "pinterest.com"
+      ],
+      "botExtraDomains": [
+        "pin.it"
+      ],
+      "removeKeys": [
+        "e_t",
+        "e_t_s",
+        "e_t_cs",
+        "ouuid",
+        "pin_unauth"
+      ],
+      "removePrefixes": [],
+      "preserveKeys": [],
+      "includeSubdomains": true,
+      "ignoreKeyCase": false
+    },
+    {
+      "id": "snapchat",
+      "displayName": "Snapchat",
+      "category": "SOCIAL_MEDIA",
+      "domains": [
+        "snapchat.com"
+      ],
+      "botExtraDomains": [
+        "snap.com"
+      ],
+      "removeKeys": [
+        "share_id"
+      ],
+      "removePrefixes": [],
+      "preserveKeys": [],
+      "includeSubdomains": true,
+      "ignoreKeyCase": false
+    },
+    {
+      "id": "whatsapp",
+      "displayName": "WhatsApp",
+      "category": "SOCIAL_MEDIA",
+      "domains": [
+        "whatsapp.com"
+      ],
+      "botExtraDomains": [
+        "wa.me",
+        "api.whatsapp.com"
+      ],
+      "removeKeys": [
+        "link_source",
+        "link_medium"
+      ],
+      "removePrefixes": [],
+      "preserveKeys": [],
+      "includeSubdomains": true,
+      "ignoreKeyCase": false
+    },
+    {
+      "id": "medium",
+      "displayName": "Medium",
+      "category": "NEWS_MEDIA",
+      "domains": [
+        "medium.com"
+      ],
+      "removeKeys": [
+        "source",
+        "sk"
+      ],
+      "removePrefixes": [],
+      "preserveKeys": [],
+      "includeSubdomains": true,
+      "ignoreKeyCase": false
+    },
+    {
+      "id": "bing",
+      "displayName": "Bing",
+      "category": "SEARCH_ENGINES",
+      "domains": [
+        "bing.com"
+      ],
+      "removeKeys": [
+        "cvid"
+      ],
+      "removePrefixes": [],
+      "preserveKeys": [],
+      "includeSubdomains": true,
+      "ignoreKeyCase": false
+    },
+    {
+      "id": "duckduckgo",
+      "displayName": "DuckDuckGo",
+      "category": "SEARCH_ENGINES",
+      "domains": [
+        "duckduckgo.com"
+      ],
+      "removeKeys": [
+        "t",
+        "atb"
+      ],
+      "removePrefixes": [],
+      "preserveKeys": [],
+      "includeSubdomains": true,
+      "ignoreKeyCase": false
+    },
+    {
+      "id": "google_store",
+      "displayName": "Google Store",
+      "category": "E_COMMERCE",
+      "domains": [
+        "store.google.com"
+      ],
+      "removeKeys": [
+        "hl",
+        "selections"
+      ],
+      "removePrefixes": [],
+      "preserveKeys": [],
+      "includeSubdomains": true,
+      "ignoreKeyCase": false
+    },
+    {
+      "id": "ebay",
+      "displayName": "eBay",
+      "category": "E_COMMERCE",
+      "domains": [
+        "ebay.com",
+        "ebay.co.uk",
+        "ebay.de"
+      ],
+      "removeKeys": [
+        "mkevt",
+        "mkcid",
+        "mkrid",
+        "campid",
+        "customid",
+        "toolid",
+        "ssspo",
+        "sssrc",
+        "ssuid",
+        "widget_ver",
+        "media",
+        "_trkparms",
+        "_trksid"
+      ],
+      "removePrefixes": [],
+      "preserveKeys": [
+        "var",
+        "selected",
+        "hash",
+        "epid"
+      ],
+      "includeSubdomains": true,
+      "ignoreKeyCase": false
+    },
+    {
+      "id": "netflix",
+      "displayName": "Netflix",
+      "category": "VIDEO_PLATFORMS",
+      "domains": [
+        "netflix.com"
+      ],
+      "removeKeys": [
+        "trkid",
+        "tctx"
+      ],
+      "removePrefixes": [],
+      "preserveKeys": [],
+      "includeSubdomains": true,
+      "ignoreKeyCase": false
+    },
+    {
+      "id": "aliexpress",
+      "displayName": "AliExpress",
+      "category": "E_COMMERCE",
+      "domains": [
+        "aliexpress.com"
+      ],
+      "botExtraDomains": [
+        "aliexpress.us",
+        "ae.aliexpress.com"
+      ],
+      "removeKeys": [
+        "spm",
+        "srcSns",
+        "businessType",
+        "templateKey",
+        "aff_fcid",
+        "aff_fsk",
+        "aff_platform",
+        "aff_trace_key",
+        "terminal_id",
+        "afSmartRedirect",
+        "utparam-url",
+        "pdp_npi",
+        "afTraceInfo",
+        "algo_pvid",
+        "algo_exp_id",
+        "algo_expid",
+        "curPageLogUid",
+        "scm",
+        "scm_id",
+        "scm-url",
+        "utparam",
+        "aff_short_key",
+        "aff_request_id",
+        "gps-id",
+        "ws_ab_test",
+        "btsid",
+        "mall_affr"
+      ],
+      "removePrefixes": [],
+      "preserveKeys": [
+        "sku_id",
+        "currency",
+        "language",
+        "gatewayAdapt"
+      ],
+      "includeSubdomains": true,
+      "ignoreKeyCase": false
+    },
+    {
+      "id": "bilibili",
+      "displayName": "Bilibili",
+      "category": "VIDEO_PLATFORMS",
+      "domains": [
+        "bilibili.com"
+      ],
+      "removeKeys": [
+        "vd_source",
+        "seid",
+        "share_source",
+        "copy_link"
+      ],
+      "removePrefixes": [],
+      "preserveKeys": [],
+      "includeSubdomains": true,
+      "ignoreKeyCase": false
+    }
+  ],
+  "botOnlyParameterRules": [
+    {
+      "id": "discord",
+      "displayName": "Discord",
+      "category": "SOCIAL_MEDIA",
+      "domains": [
+        "discord.com",
+        "discord.gg"
+      ],
+      "removeKeys": [
+        "utm_source",
+        "utm_medium",
+        "utm_campaign",
+        "utm_term",
+        "utm_content"
+      ],
+      "removePrefixes": [],
+      "preserveKeys": [],
+      "includeSubdomains": true,
+      "ignoreKeyCase": false
+    },
+    {
+      "id": "telegram_web",
+      "displayName": "Telegram Web",
+      "category": "SOCIAL_MEDIA",
+      "domains": [
+        "t.me",
+        "telegram.me"
+      ],
+      "removeKeys": [
+        "tgme"
+      ],
+      "removePrefixes": [],
+      "preserveKeys": [],
+      "includeSubdomains": true,
+      "ignoreKeyCase": false
+    },
+    {
+      "id": "github",
+      "displayName": "GitHub",
+      "category": "OTHER",
+      "domains": [
+        "github.com"
+      ],
+      "removeKeys": [
+        "email_token",
+        "email_source"
+      ],
+      "removePrefixes": [],
+      "preserveKeys": [],
+      "includeSubdomains": true,
+      "ignoreKeyCase": false
+    },
+    {
+      "id": "stackoverflow",
+      "displayName": "Stack Overflow",
+      "category": "OTHER",
+      "domains": [
+        "stackoverflow.com",
+        "stackexchange.com"
+      ],
+      "removeKeys": [
+        "rq",
+        "rv",
+        "lq",
+        "md"
+      ],
+      "removePrefixes": [],
+      "preserveKeys": [],
+      "includeSubdomains": true,
+      "ignoreKeyCase": false
+    },
+    {
+      "id": "shopify",
+      "displayName": "Shopify",
+      "category": "E_COMMERCE",
+      "domains": [
+        "myshopify.com"
+      ],
+      "removeKeys": [
+        "omnisendContactID",
+        "sca_ref",
+        "mc_cid",
+        "mc_eid",
+        "_pos",
+        "_sid",
+        "_ss",
+        "_s",
+        "_shopify_s",
+        "_shopify_sa_t",
+        "_shopify_sa_p",
+        "_shopify_y",
+        "cart_sig"
+      ],
+      "removePrefixes": [],
+      "preserveKeys": [],
+      "includeSubdomains": true,
+      "ignoreKeyCase": false
+    }
+  ],
+  "frontends": {
+    "retiredUnsafe": [
+      "facebookez.com",
+      "kkinstagram.com"
+    ],
+    "x": {
+      "sourceDomains": [
+        "twitter.com",
+        "x.com"
+      ],
+      "embedDefault": "fixupx.com",
+      "legacyEmbed": [
+        "fxtwitter.com",
+        "vxtwitter.com"
+      ]
+    },
+    "instagram": {
+      "sourceDomains": [
+        "instagram.com"
+      ],
+      "embedPrimary": [
+        "toinstagram.com",
+        "adamlikes.men"
+      ],
+      "embedBackup": [
+        "instagram7.com"
+      ],
+      "legacy": [
+        "eeinstagram.com"
+      ],
+      "botHistorical": [
+        "ddinstagram.com"
+      ]
+    },
+    "tiktok": {
+      "sourceDomains": [
+        "tiktok.com"
+      ],
+      "embedPrimary": [
+        "tnktok.com",
+        "tfxktok.com"
+      ],
+      "embedBackup": [
+        "tiktokez.com",
+        "kktiktok.com"
+      ],
+      "legacy": [
+        "vxtiktok.com",
+        "tiktxk.com"
+      ]
+    },
+    "bluesky": {
+      "sourceDomains": [
+        "bsky.app"
+      ],
+      "embedDefault": "fxbsky.app"
+    }
+  }
+}

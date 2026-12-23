@@ -40,7 +40,8 @@ import timber.log.Timber
  */
 class PostCleanRunner(
     private val context: Context,
-    private val preferencesManager: PreferencesManager? = null
+    private val preferencesManager: PreferencesManager? = null,
+    private val suppressedNativePackages: Set<String> = emptySet(),
 ) {
     private var activeDialog: AlertDialog? = null
     enum class Outcome { SUCCESS, CANCELLED, FAILED, STALE }
@@ -132,9 +133,10 @@ class PostCleanRunner(
         val route = pm.getRememberedRoute(host) ?: return false
 
         if (route.kind == RememberedRouteKind.NATIVE &&
-            RememberedRouteValidator.shouldSkipNativeWithoutDelete(uri)
+            (route.packageName in suppressedNativePackages ||
+                RememberedRouteValidator.shouldSkipNativeWithoutDelete(uri))
         ) {
-            Timber.d("Skipping remembered native route for reader-only destination")
+            Timber.d("Skipping remembered native route for reader-only or recently bounced destination")
             return false
         }
 
@@ -146,7 +148,8 @@ class PostCleanRunner(
                     route.packageName,
                 )
                 nativeUri?.takeIf {
-                    RememberedRouteValidator.canLaunchPackage(context, it, route.packageName)
+                    !NativeBounceGuard.isBlockedForAutomaticLaunch(route.packageName, it.toString()) &&
+                        RememberedRouteValidator.canLaunchPackage(context, it, route.packageName)
                 }
             }
             RememberedRouteKind.BROWSER -> uri.takeIf {
@@ -161,7 +164,12 @@ class PostCleanRunner(
             return false
         }
 
-        return if (launchPackage(launchUri, route.packageName)) {
+        return if (launchPackage(
+                launchUri,
+                route.packageName,
+                isNative = route.kind == RememberedRouteKind.NATIVE,
+            )
+        ) {
             Timber.d("Launched remembered route for host")
             true
         } else {
@@ -260,7 +268,12 @@ class PostCleanRunner(
             .setItems(labels) { _, index ->
                 if (!checkCurrent()) return@setItems
                 val candidate = candidates[index]
-                if (!launchPackage(candidate.launchUri, candidate.packageName)) {
+                if (!launchPackage(
+                        candidate.launchUri,
+                        candidate.packageName,
+                        isNative = candidate.kind == RememberedRouteKind.NATIVE,
+                    )
+                ) {
                     report(Outcome.FAILED)
                     return@setItems
                 }
@@ -303,6 +316,9 @@ class PostCleanRunner(
         if (nativeResolution != null) {
             val nativeUri = Uri.parse(nativeResolution.uri)
             nativeResolution.packageNames.forEach { packageName ->
+                if (packageName in suppressedNativePackages ||
+                    NativeBounceGuard.isBlockedForAutomaticLaunch(packageName, nativeResolution.uri)
+                ) return@forEach
                 if (!seen.add(packageName)) return@forEach
                 if (!RememberedRouteValidator.canSaveRoute(context, packageName)) return@forEach
                 if (!RememberedRouteValidator.canLaunchPackage(context, nativeUri, packageName)) return@forEach
@@ -384,14 +400,22 @@ class PostCleanRunner(
         val resolution = NativeLaunchResolver.resolve(uri.toString()) ?: return false
         val nativeUri = Uri.parse(resolution.uri)
         for (packageName in resolution.packageNames) {
+            if (packageName in suppressedNativePackages) continue
+            if (NativeBounceGuard.isBlockedForAutomaticLaunch(packageName, resolution.uri)) continue
             if (!RememberedRouteValidator.canLaunchPackage(context, nativeUri, packageName)) continue
-            if (launchPackage(nativeUri, packageName)) return true
+            if (launchPackage(nativeUri, packageName, isNative = true)) return true
         }
         return false
     }
 
-    private fun launchPackage(uri: Uri, packageName: String): Boolean {
+    private fun launchPackage(uri: Uri, packageName: String, isNative: Boolean): Boolean {
         if (!checkCurrent() || packageName == context.packageName) return false
+        if (isNative && (packageName in suppressedNativePackages ||
+                NativeBounceGuard.isBlockedForAutomaticLaunch(packageName, uri.toString()))
+        ) {
+            Timber.d("Native app launch suppressed by bounce guard")
+            return false
+        }
         val intent = Intent(Intent.ACTION_VIEW, uri).apply {
             setPackage(packageName)
             addCategory(Intent.CATEGORY_BROWSABLE)
@@ -399,6 +423,9 @@ class PostCleanRunner(
         }
         return try {
             context.startActivity(intent)
+            if (isNative) {
+                NativeBounceGuard.recordNativeLaunch(packageName, uri.toString())
+            }
             Timber.d("Launched app package")
             true
         } catch (_: RuntimeException) {
@@ -475,7 +502,7 @@ class PostCleanRunner(
         val preferredPackage = preferencesManager?.getPreferredBrowserPackage()
         if (preferredPackage != null &&
             RememberedRouteValidator.isBrowserRouteValid(context, uri, preferredPackage) &&
-            launchPackage(uri, preferredPackage)
+            launchPackage(uri, preferredPackage, isNative = false)
         ) {
             onResult(Outcome.SUCCESS)
             return

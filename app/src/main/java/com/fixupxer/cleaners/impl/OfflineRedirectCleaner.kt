@@ -25,8 +25,6 @@ import com.fixupxer.rules.RuleRedirectCodec
 import com.fixupxer.utils.Constants
 
 object OfflineRedirectCleaner : UrlCleaner {
-    private val targetNormalizer = UrlNormalizer()
-
     private data class QueryRule(
         val host: String,
         val exactHost: Boolean,
@@ -37,6 +35,14 @@ object OfflineRedirectCleaner : UrlCleaner {
     private val queryRules = listOf(
         QueryRule(Constants.FACEBOOK_LINK_SHIM_DOMAIN, true, "/l.php", "u"),
         QueryRule(Constants.FACEBOOK_MOBILE_LINK_SHIM_DOMAIN, true, "/l.php", "u"),
+        QueryRule(Constants.FACEBOOK_DOMAIN, true, "/flx/warn", "u"),
+        QueryRule(Constants.FACEBOOK_DOMAIN, true, "/flx/warn/", "u"),
+        QueryRule(Constants.FACEBOOK_WWW_DOMAIN, true, "/flx/warn", "u"),
+        QueryRule(Constants.FACEBOOK_WWW_DOMAIN, true, "/flx/warn/", "u"),
+        QueryRule(Constants.FACEBOOK_MOBILE_DOMAIN, true, "/flx/warn", "u"),
+        QueryRule(Constants.FACEBOOK_MOBILE_DOMAIN, true, "/flx/warn/", "u"),
+        QueryRule(Constants.FACEBOOK_WEB_DOMAIN, true, "/flx/warn", "u"),
+        QueryRule(Constants.FACEBOOK_WEB_DOMAIN, true, "/flx/warn/", "u"),
         QueryRule(Constants.LINKEDIN_DOMAIN, false, "/safety/go", "url"),
         QueryRule(Constants.YOUTUBE_DOMAIN, false, "/redirect", "q"),
         QueryRule(Constants.BLUESKY_GO_DOMAIN, true, "/redirect", "u"),
@@ -127,19 +133,8 @@ object OfflineRedirectCleaner : UrlCleaner {
             .getOrNull(1)
             ?.takeIf { it.isNotEmpty() }
 
-    private fun isValidTarget(target: String): Boolean {
-        if (target != target.trim() || !hasValidPercentEscapes(target)) return false
-        if (!targetNormalizer.isValidHttpUrl(target)) return false
-        if (!target.startsWith("http://", ignoreCase = true) &&
-            !target.startsWith("https://", ignoreCase = true)
-        ) {
-            return false
-        }
-        return UrlNormalizer.extractAsciiHost(target)?.contains('.') == true
-    }
-
-    private fun hasValidPercentEscapes(value: String): Boolean =
-        RuleRedirectCodec.hasValidPercentEscapes(value)
+    private fun isValidTarget(target: String): Boolean =
+        StrictRedirectExtractor.isValidRedirectTarget(target)
 
     private fun strictPercentDecode(value: String): String? =
         RuleRedirectCodec.strictPercentDecode(value)

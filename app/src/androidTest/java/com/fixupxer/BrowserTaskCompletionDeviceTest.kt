@@ -34,6 +34,7 @@ import com.fixupxer.processing.BrowserFrontendPreference
 import com.fixupxer.ui.SettingsActivity
 import com.fixupxer.utils.BrowserModeUtils
 import com.fixupxer.utils.InputValidator
+import com.fixupxer.utils.NativeBounceGuard
 import com.fixupxer.utils.ProxyPlatform
 import kotlinx.coroutines.runBlocking
 import org.junit.After
@@ -59,6 +60,7 @@ class BrowserTaskCompletionDeviceTest {
 
     @Before
     fun setup() {
+        NativeBounceGuard.reset()
         context = InstrumentationRegistry.getInstrumentation().targetContext
         preferences = PreferencesManager(context)
         originalSettings = preferences.exportSettingsSnapshot()

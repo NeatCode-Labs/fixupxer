@@ -1,10 +1,10 @@
 # FixupXer App - Development Summary
 
-## Version Progression: v2.11.5 → v1.2.1 (Latest to Oldest)
+## Version Progression: v2.11.6 → v1.2.1 (Latest to Oldest)
 
-**Versions Documented:** 61 (v2.11.5 through v1.2.1)
-**Current Version:** v2.11.5 (versionCode: 67)
-**Development Period:** v1.2.1 (Initial) → v2.11.5
+**Versions Documented:** 62 (v2.11.6 through v1.2.1)
+**Current Version:** v2.11.6 (versionCode: 68)
+**Development Period:** v1.2.1 (Initial) → v2.11.6
 
 ---
 
@@ -40,6 +40,14 @@ This document summarizes modifications since v1.2.1, through v2.11.4: selective 
 ---
 
 ## 📋 Version History
+
+### v2.11.6 — Facebook /flx/warn unwrapping and native-app anti-loop guard (December 23, 2026)
+
+- Add strict offline redirect unwrapping for Facebook `/flx/warn` interstitial links (`facebook.com`, `www.facebook.com`, `m.facebook.com`, `web.facebook.com`) alongside `l.facebook.com/l.php` and `lm.facebook.com/l.php`, extracting the `u=` target for multi-pass destination cleaning.
+- Exclude redirect and link-shim endpoints (Facebook `/l.php`, `/flx/warn`, `l.facebook.com`, `lm.facebook.com`; Instagram `l.instagram.com`; LinkedIn `/safety/go`; YouTube and `youtu.be` `/redirect`, including percent-encoded path forms) from `NativeAppMapping` so wrappers never route into native apps.
+- Introduce in-memory monotonic `NativeBounceGuard` in Browser Mode with caller-accelerated suppression, caller-agnostic burst caps, TTL extension on repeated bounces, and live guard checks across Priority, Remembered Route, and Ask-remember candidate flows, preventing infinite native-app ping-pong loops while preserving saved routes.
+- Ship the declarative rules catalog (`catalog/rules-catalog.json`) with offline deterministic Gradle codegen and REUSE 3.3 compliance.
+- Verification and distribution status: BUILD_REPORT.md and TESTING_REPORT.md.
 
 ### v2.11.5 — Pipeline, security and reliability hardening (December 23, 2026)
 
@@ -968,6 +976,7 @@ ksp = { id = "com.google.devtools.ksp", version = "1.9.23-1.0.19" }
 | v2.11.3 | 65 | Clean first-party Reddit permalinks while keeping thread controls | Release status in BUILD_REPORT.md |
 | v2.11.4 | 66 | Clean vxTwitter and FxTwitter post links while keeping supported options and fragments | See BUILD_REPORT.md |
 | v2.11.5 | 67 | Pipeline, security, Link Guard, redirect/Amazon, Custom Rules, UI insets, and build/dependency hardening | See BUILD_REPORT.md |
+| v2.11.6 | 68 | Offline Facebook `/flx/warn` redirect unwrapping, redirect-endpoint native routing exclusion, and Browser Mode native-app anti-loop bounce guard | See BUILD_REPORT.md |
 
 ### Build Artifacts (v2.6.7):
 - **Google Play AAB:** `FixupXer-v2.6.7-release.aab` — signed root bundle; signature, manifest and bundletool validation passed. Play submission status is recorded in BUILD_REPORT.md.

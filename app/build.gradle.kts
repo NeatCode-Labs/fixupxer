@@ -1,5 +1,16 @@
-import java.util.Properties
+import groovy.json.JsonSlurper
 import java.io.FileInputStream
+import java.nio.charset.StandardCharsets
+import java.util.Properties
+import org.gradle.api.DefaultTask
+import org.gradle.api.file.DirectoryProperty
+import org.gradle.api.file.RegularFileProperty
+import org.gradle.api.tasks.CacheableTask
+import org.gradle.api.tasks.InputFile
+import org.gradle.api.tasks.OutputDirectory
+import org.gradle.api.tasks.PathSensitive
+import org.gradle.api.tasks.PathSensitivity
+import org.gradle.api.tasks.TaskAction
 
 plugins {
     alias(libs.plugins.android.application)
@@ -23,14 +34,14 @@ android {
         applicationId = "com.fixupxer"
         minSdk = 21
         targetSdk = 36
-        versionCode = 67
-        versionName = "2.11.5"
+        versionCode = 68
+        versionName = "2.11.6"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         
         // Add build config fields
-        buildConfigField("String", "VERSION_NAME", "\"2.11.5\"")
-        buildConfigField("int", "VERSION_CODE", "67")
+        buildConfigField("String", "VERSION_NAME", "\"2.11.6\"")
+        buildConfigField("int", "VERSION_CODE", "68")
     }
 
     signingConfigs {
@@ -136,6 +147,158 @@ ksp {
 // https://f-droid.org/docs/Reproducible_Builds/#bug-baselineprof-not-deterministic
 tasks.configureEach {
     if (name.contains("ArtProfile")) enabled = false
+}
+
+// Offline deterministic codegen from catalog/rules-catalog.json (zero network, LF-only UTF-8).
+@CacheableTask
+abstract class GenerateRulesCatalogTask : DefaultTask() {
+    @get:InputFile
+    @get:PathSensitive(PathSensitivity.RELATIVE)
+    abstract val catalogFile: RegularFileProperty
+
+    @get:OutputDirectory
+    abstract val outputDir: DirectoryProperty
+
+    @TaskAction
+    fun generate() {
+        val source = catalogFile.get().asFile
+        @Suppress("UNCHECKED_CAST")
+        val root = JsonSlurper().parse(source, "UTF-8") as Map<String, Any?>
+        val schemaVersion = (root["schemaVersion"] as? Number)?.toInt()
+        require(schemaVersion == 1) { "Unsupported rules-catalog.json schemaVersion: $schemaVersion" }
+
+        fun stringList(value: Any?, field: String): List<String> {
+            @Suppress("UNCHECKED_CAST")
+            val raw = value as? List<Any?> ?: error("Expected array for $field")
+            return raw.map { it as? String ?: error("Expected string item in $field") }
+        }
+
+        fun escapeKotlin(value: String): String = buildString(value.length + 2) {
+            append('"')
+            for (ch in value) {
+                when (ch) {
+                    '\\' -> append("\\\\")
+                    '"' -> append("\\\"")
+                    '$' -> append("\\$")
+                    '\n' -> append("\\n")
+                    '\r' -> append("\\r")
+                    '\t' -> append("\\t")
+                    else -> append(ch)
+                }
+            }
+            append('"')
+        }
+
+        fun formatCollection(fn: String, items: List<String>, indent: String): String {
+            if (items.isEmpty()) return if (fn == "setOf") "emptySet()" else "emptyList()"
+            return items.joinToString(
+                separator = ",\n$indent    ",
+                prefix = "$fn(\n$indent    ",
+                postfix = "\n$indent)"
+            ) { escapeKotlin(it) }
+        }
+
+        @Suppress("UNCHECKED_CAST")
+        val general = root["generalTracking"] as Map<String, Any?>
+        val generalParams = stringList(general["params"], "generalTracking.params")
+        val generalPrefixes = stringList(general["prefixes"], "generalTracking.prefixes")
+        val stripFragmentPrefixes = stringList(
+            general["stripFragmentPrefixes"],
+            "generalTracking.stripFragmentPrefixes"
+        )
+
+        @Suppress("UNCHECKED_CAST")
+        val rulesRaw = root["platformParameterRules"] as List<Map<String, Any?>>
+        val allowedCategories = setOf(
+            "SOCIAL_MEDIA", "E_COMMERCE", "SEARCH_ENGINES",
+            "VIDEO_PLATFORMS", "NEWS_MEDIA", "GENERAL", "OTHER"
+        )
+
+        @Suppress("UNCHECKED_CAST")
+        val frontends = root["frontends"] as Map<String, Any?>
+        @Suppress("UNCHECKED_CAST")
+        val igFrontends = frontends["instagram"] as Map<String, Any?>
+        @Suppress("UNCHECKED_CAST")
+        val ttFrontends = frontends["tiktok"] as Map<String, Any?>
+        @Suppress("UNCHECKED_CAST")
+        val xFrontends = frontends["x"] as Map<String, Any?>
+        @Suppress("UNCHECKED_CAST")
+        val bskyFrontends = frontends["bluesky"] as Map<String, Any?>
+
+        val outFile = outputDir.get().file("com/fixupxer/cleaners/GeneratedRulesCatalog.kt").asFile
+        outFile.parentFile.mkdirs()
+
+        val sb = StringBuilder()
+        sb.append("// SPDX-License-").append("Identifier: GPL-3.0-or-later\n")
+        sb.append("// GENERATED FILE - DO NOT EDIT. Source: catalog/rules-catalog.json\n")
+        sb.append("package com.fixupxer.cleaners\n\n")
+        sb.append("internal object GeneratedRulesCatalog {\n")
+        sb.append("    val generalTrackingParams: Set<String> = ")
+            .append(formatCollection("setOf", generalParams, "    ")).append("\n\n")
+        sb.append("    val generalTrackingPrefixes: List<String> = ")
+            .append(formatCollection("listOf", generalPrefixes, "    ")).append("\n\n")
+        sb.append("    val generalStripFragmentPrefixes: List<String> = ")
+            .append(formatCollection("listOf", stripFragmentPrefixes, "    ")).append("\n\n")
+        sb.append("    val platformParameterRules: List<PlatformParameterRule> = listOf(\n")
+        rulesRaw.forEachIndexed { idx, rule ->
+            val id = rule["id"] as String
+            val displayName = rule["displayName"] as String
+            val category = rule["category"] as String
+            require(category in allowedCategories) { "Unknown CleanerCategory '$category' in rule '$id'" }
+            val domains = stringList(rule["domains"], "$id.domains")
+            val removeKeys = stringList(rule["removeKeys"], "$id.removeKeys")
+            val removePrefixes = stringList(rule["removePrefixes"] ?: emptyList<String>(), "$id.removePrefixes")
+            val preserveKeys = stringList(rule["preserveKeys"] ?: emptyList<String>(), "$id.preserveKeys")
+            val includeSubdomains = (rule["includeSubdomains"] as? Boolean) ?: true
+            val ignoreKeyCase = (rule["ignoreKeyCase"] as? Boolean) ?: false
+
+            sb.append("        PlatformParameterRule(\n")
+            sb.append("            id = ").append(escapeKotlin(id)).append(",\n")
+            sb.append("            displayName = ").append(escapeKotlin(displayName)).append(",\n")
+            sb.append("            category = CleanerCategory.").append(category).append(",\n")
+            sb.append("            domains = ").append(formatCollection("listOf", domains, "            ")).append(",\n")
+            sb.append("            removeKeys = ").append(formatCollection("setOf", removeKeys, "            ")).append(",\n")
+            sb.append("            removePrefixes = ").append(formatCollection("listOf", removePrefixes, "            ")).append(",\n")
+            sb.append("            preserveKeys = ").append(formatCollection("setOf", preserveKeys, "            ")).append(",\n")
+            sb.append("            includeSubdomains = ").append(includeSubdomains).append(",\n")
+            sb.append("            ignoreKeyCase = ").append(ignoreKeyCase).append("\n")
+            sb.append("        )")
+            if (idx < rulesRaw.lastIndex) sb.append(",")
+            sb.append("\n")
+        }
+        sb.append("    )\n\n")
+        sb.append("    val retiredUnsafeFrontendDomains: List<String> = ")
+            .append(formatCollection("listOf", stringList(frontends["retiredUnsafe"], "frontends.retiredUnsafe"), "    ")).append("\n\n")
+        sb.append("    val xEmbedDefault: String = ").append(escapeKotlin(xFrontends["embedDefault"] as String)).append("\n")
+        sb.append("    val xLegacyEmbedDomains: List<String> = ")
+            .append(formatCollection("listOf", stringList(xFrontends["legacyEmbed"], "frontends.x.legacyEmbed"), "    ")).append("\n\n")
+        sb.append("    val instagramPrimaryProxies: List<String> = ")
+            .append(formatCollection("listOf", stringList(igFrontends["embedPrimary"], "frontends.instagram.embedPrimary"), "    ")).append("\n")
+        sb.append("    val instagramBackupProxies: List<String> = ")
+            .append(formatCollection("listOf", stringList(igFrontends["embedBackup"], "frontends.instagram.embedBackup"), "    ")).append("\n")
+        sb.append("    val instagramLegacyProxies: List<String> = ")
+            .append(formatCollection("listOf", stringList(igFrontends["legacy"], "frontends.instagram.legacy"), "    ")).append("\n\n")
+        sb.append("    val tiktokPrimaryProxies: List<String> = ")
+            .append(formatCollection("listOf", stringList(ttFrontends["embedPrimary"], "frontends.tiktok.embedPrimary"), "    ")).append("\n")
+        sb.append("    val tiktokBackupProxies: List<String> = ")
+            .append(formatCollection("listOf", stringList(ttFrontends["embedBackup"], "frontends.tiktok.embedBackup"), "    ")).append("\n")
+        sb.append("    val tiktokLegacyProxies: List<String> = ")
+            .append(formatCollection("listOf", stringList(ttFrontends["legacy"], "frontends.tiktok.legacy"), "    ")).append("\n\n")
+        sb.append("    val blueskyEmbedDefault: String = ").append(escapeKotlin(bskyFrontends["embedDefault"] as String)).append("\n")
+        sb.append("}\n")
+
+        outFile.writeText(sb.toString(), StandardCharsets.UTF_8)
+    }
+}
+
+androidComponents {
+    onVariants { variant ->
+        val capName = variant.name.replaceFirstChar { it.uppercaseChar() }
+        val genTask = tasks.register<GenerateRulesCatalogTask>("generate${capName}RulesCatalog") {
+            catalogFile.set(rootProject.file("catalog/rules-catalog.json"))
+        }
+        variant.sources.java?.addGeneratedSourceDirectory(genTask, GenerateRulesCatalogTask::outputDir)
+    }
 }
 
 dependencies {

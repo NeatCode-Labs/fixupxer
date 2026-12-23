@@ -1,5 +1,13 @@
 # FixupXer Testing Report
 
+## v2.11.6 / 68 - Facebook /flx/warn unwrapping and native-app anti-loop guard - December 23, 2026
+
+- Full debug and release unit suites passed with 1,018 tests each (zero failures, errors, or skips).
+- Full cold Android 15 (API 35) instrumentation run passed 305/305 tests on `Pixel_API_35_Play` with zero failures, errors, or skips.
+- Release lint completed with 50 warnings and zero errors. REUSE 3.3 compliance passed across 1,946/1,946 root files.
+- Coverage spans offline Facebook `/flx/warn` redirect unwrapping (`facebook.com`, `www.facebook.com`, `m.facebook.com`, `web.facebook.com`) alongside `l.facebook.com/l.php` and `lm.facebook.com/l.php`, native-app routing exclusions for redirect/link-shim endpoints (`l.facebook.com`, `lm.facebook.com`, Facebook `/l.php` and `/flx/warn`, `l.instagram.com`, LinkedIn `/safety/go`, YouTube/`youtu.be` `/redirect`, including percent-encoded path forms), and Browser Mode `NativeBounceGuard` (referrer fast-path, caller-agnostic burst caps, TTL refresh on repeated bounces, and suppression across Priority, Remembered Route, and Ask-remember candidate flows without deleting saved routes).
+- Syncs the MIT-licensed declarative rules catalog (`catalog/rules-catalog.json`) with offline deterministic Gradle codegen; zero Android permissions and 100% offline processing remain unchanged. No database schema migration was required.
+
 ## v2.11.5 / 67 - Pipeline, security and reliability hardening - December 23, 2026
 
 - Full debug and release unit suites passed with 997 tests each (zero failures, errors, or skips).

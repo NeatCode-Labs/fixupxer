@@ -35,6 +35,7 @@ import com.fixupxer.processing.BrowserFrontendPreference
 import com.fixupxer.utils.AlternativeFrontendCatalog
 import com.fixupxer.utils.BrowserModeUtils
 import com.fixupxer.utils.FrontendTarget
+import com.fixupxer.utils.NativeBounceGuard
 import com.fixupxer.utils.ProxyPlatform
 import com.fixupxer.utils.ProxyRoster
 import org.junit.After
@@ -65,6 +66,7 @@ class BrowserFrontendFlowTest {
         }
 
         ProxyRoster.reset()
+        NativeBounceGuard.reset()
         ProxyPlatform.entries.forEach(preferences::restoreBuiltIns)
         assertTrue(
             preferences.saveBrowserFrontendPreferences(

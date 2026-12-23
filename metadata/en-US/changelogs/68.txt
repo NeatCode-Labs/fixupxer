@@ -1,0 +1,3 @@
+• Unwrap Facebook /flx/warn warning redirects offline (like l.facebook.com/l.php) and strip nested tracking parameters such as fbclid from the destination URL.
+• Stop routing redirect and link-shim endpoints (Facebook /l.php & /flx/warn, Instagram l.instagram.com, LinkedIn /safety/go, YouTube /redirect) into native apps.
+• Add an in-memory native-app bounce guard in Browser Mode to prevent ping-pong launch loops and fall back cleanly to the browser.

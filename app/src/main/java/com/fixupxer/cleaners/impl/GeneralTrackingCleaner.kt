@@ -21,6 +21,7 @@
 package com.fixupxer.cleaners.impl
 
 import com.fixupxer.cleaners.CleanerCategory
+import com.fixupxer.cleaners.GeneratedRulesCatalog
 import com.fixupxer.cleaners.UrlCleaner
 import javax.inject.Inject
 import java.util.Locale
@@ -36,30 +37,10 @@ class GeneralTrackingCleaner @Inject constructor() : UrlCleaner {
     override val category = CleanerCategory.GENERAL
     
     companion object {
-        // Common tracking parameters used across many sites
-        private val COMMON_TRACKING_PARAMS = setOf(
-            "utm_source", "utm_medium", "utm_campaign", "utm_term", "utm_content",
-            "utm_id", "utm_name", "utm_reader", "utm_brand", "utm_pubreferrer",
-            "utm_swu", "utm_viz_id", "utm_referrer", "utm_social", "utm_social-type",
-            "utm_source_platform", "utm_creative_format", "utm_marketing_tactic",
-            "fbclid", "gclid", "gclsrc", "gad_source", "dclid", "twclid", "msclkid",
-            "gad_campaignid", "srsltid", "ttclid", "li_fat_id", "sccid", "rdt_cid",
-            "ef_id", "s_kwcid",
-            "yclid", "gbraid", "wbraid", "ko_click_id", "epik", "_ga", "_gl",
-            "_hsenc", "_hsmi", "__hssc", "__hstc", "__hsfp", "hsctatracking", "mc_cid", "mc_eid",
-            "_openstat", "_ke", "_kx", "__s", "vgo_ee", "rb_clickid", "_bta_tid",
-            "_bta_c", "ml_subscriber", "ml_subscriber_hash", "oly_anon_id", "oly_enc_id",
-            "vero_conv", "vero_id", "wickedid", "irclickid", "irgwc", "sscid", "zanpid",
-            "sharedid", "ranmid", "raneaid", "ransiteid", "shareasale_site_id",
-            "shareasale_user_id", "spjobid", "spmailingid", "spreportid", "spuserid",
-            "__twitter_impression", "mkt_tok", "sfmc_activityid",
-            "guccounter", "guce_referrer", "guce_referrer_sig"
-        )
-        
-        // Prefixes that indicate tracking parameters
-        private val TRACKING_PREFIXES = listOf(
-            "pk_", "mtm_", "matomo_", "piwik_", "wt.", "wt_", "itm_", "elq", "xtor", "at_"
-        )
+        // Generated offline at build time from catalog/rules-catalog.json
+        internal val COMMON_TRACKING_PARAMS: Set<String> = GeneratedRulesCatalog.generalTrackingParams
+        internal val TRACKING_PREFIXES: List<String> = GeneratedRulesCatalog.generalTrackingPrefixes
+        internal val STRIP_FRAGMENT_PREFIXES: List<String> = GeneratedRulesCatalog.generalStripFragmentPrefixes
     }
     
     override fun matches(url: String): Boolean {
@@ -72,7 +53,9 @@ class GeneralTrackingCleaner @Inject constructor() : UrlCleaner {
             val queryIndex = url.indexOf('?')
             val fragmentIndex = url.indexOf('#')
             val removeEchoboxFragment = fragmentIndex >= 0 &&
-                url.substring(fragmentIndex + 1).startsWith("Echobox=")
+                STRIP_FRAGMENT_PREFIXES.any { prefix ->
+                    url.substring(fragmentIndex + 1).startsWith(prefix)
+                }
             if (queryIndex < 0 || (fragmentIndex >= 0 && fragmentIndex < queryIndex)) {
                 return if (removeEchoboxFragment) url.substring(0, fragmentIndex) else url
             }

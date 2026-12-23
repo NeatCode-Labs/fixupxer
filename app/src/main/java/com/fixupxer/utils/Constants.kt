@@ -76,6 +76,10 @@ object Constants {
     val RETIRED_UNSAFE_FRONTEND_DOMAINS = listOf(FACEBOOKEZ_DOMAIN, KKINSTAGRAM_DOMAIN)
     const val FACEBOOK_LINK_SHIM_DOMAIN = "l.facebook.com"
     const val FACEBOOK_MOBILE_LINK_SHIM_DOMAIN = "lm.facebook.com"
+    const val FACEBOOK_WWW_DOMAIN = "www.facebook.com"
+    const val FACEBOOK_MOBILE_DOMAIN = "m.facebook.com"
+    const val FACEBOOK_WEB_DOMAIN = "web.facebook.com"
+    const val INSTAGRAM_LINK_SHIM_DOMAIN = "l.instagram.com"
     const val BLUESKY_DOMAIN = "bsky.app"
     const val FXBSKY_DOMAIN = "fxbsky.app"
     const val BLUESKY_GO_DOMAIN = "go.bsky.app"

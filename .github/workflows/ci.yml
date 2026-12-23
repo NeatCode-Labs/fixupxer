@@ -1,0 +1,142 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# SPDX-FileCopyrightText: 2026 NeatCode Labs
+
+name: Android CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: android-ci-${{ github.ref }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
+
+jobs:
+  policy-checks:
+    name: Privacy, SPDX & F-Droid Guards
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Verify F-Droid, privacy, manifest and SPDX invariants
+        run: |
+          python3 - <<'PY'
+          import pathlib
+          import re
+          import sys
+          import xml.etree.ElementTree as ET
+
+          errors = []
+          root = pathlib.Path(".")
+
+          # 1. Google Play ownership token must never exist in the public mirror.
+          for found in root.rglob("adi-registration.properties"):
+              errors.append(f"Forbidden file present: {found}")
+
+          # 2. dependenciesInfo must stay disabled for F-Droid reproducible builds.
+          gradle_kts = (root / "app/build.gradle.kts").read_text(encoding="utf-8")
+          for flag in ("includeInApk", "includeInBundle"):
+              if not re.search(rf"(?m)^\s*{flag}\s*=\s*false\b", gradle_kts):
+                  errors.append(f"app/build.gradle.kts must set dependenciesInfo.{flag} = false")
+
+          # 3. gradle.properties must use Linux JDK paths (no Windows drive/backslash paths).
+          gradle_props = (root / "gradle.properties").read_text(encoding="utf-8")
+          for key in ("org.gradle.java.home", "org.gradle.java.installations.paths"):
+              m = re.search(rf"(?m)^\s*{re.escape(key)}\s*=\s*(.+)$", gradle_props)
+              if not m:
+                  errors.append(f"gradle.properties missing {key}")
+              else:
+                  val = m.group(1).strip()
+                  if not val.startswith("/") or "\\" in val:
+                      errors.append(f"gradle.properties {key} must be a Linux path, got: {val}")
+
+          # 4. Zero permissions in AndroidManifest.xml (only tools:node="remove" allowed).
+          tools_node = "{http://schemas.android.com/tools}node"
+          manifest = ET.parse(root / "app/src/main/AndroidManifest.xml").getroot()
+          for tag in ("uses-permission", "uses-permission-sdk-23", "permission"):
+              for elem in manifest.findall(tag):
+                  if elem.attrib.get(tools_node) != "remove":
+                      errors.append(f"Disallowed <{tag}> in AndroidManifest.xml: {elem.attrib}")
+
+          # 5. Every Kotlin source file must carry the GPL-3.0-or-later SPDX header.
+          for kt in sorted((root / "app/src").rglob("*.kt")):
+              head = "\n".join(kt.read_text(encoding="utf-8").splitlines()[:5])
+              if not re.search(r"SPDX-License-Identifier:\s*GPL-3\.0-or-later", head):
+                  errors.append(f"Missing GPL-3.0-or-later SPDX header: {kt}")
+
+          # 6. F-Droid Fastlane metadata character limits.
+          meta = root / "metadata/en-US"
+          short_desc = (meta / "short_description.txt").read_text(encoding="utf-8").replace("\r\n", "\n")
+          if not short_desc.strip() or len(short_desc) > 80:
+              errors.append(f"short_description.txt length {len(short_desc)} out of range (1..80)")
+          full_desc = (meta / "full_description.txt").read_text(encoding="utf-8").replace("\r\n", "\n")
+          html_budget = len(full_desc) + 6 * full_desc.count("\n")
+          if not full_desc.strip() or html_budget > 4000:
+              errors.append(f"full_description.txt HTML budget {html_budget} exceeds 4000")
+          for cl in sorted((meta / "changelogs").glob("*.txt")):
+              txt = cl.read_text(encoding="utf-8").replace("\r\n", "\n")
+              if not txt.strip() or len(txt) > 500:
+                  errors.append(f"{cl} length {len(txt)} out of range (1..500)")
+
+          if errors:
+              for err in errors:
+                  print(f"ERROR: {err}", file=sys.stderr)
+              sys.exit(1)
+          print("All privacy, SPDX, manifest and F-Droid guards passed.")
+          PY
+
+  build-and-test:
+    name: Unit Tests, Lint & Debug APK
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: 17
+
+      - uses: gradle/actions/setup-gradle@v6
+
+      - name: Run unit tests, release lint and debug build
+        run: |
+          chmod +x ./gradlew
+          ./gradlew --no-daemon \
+            -Dorg.gradle.java.home="$JAVA_HOME" \
+            -Dorg.gradle.java.installations.paths="$JAVA_HOME" \
+            testDebugUnitTest lintRelease assembleDebug
+
+      - name: Verify merged release manifest has zero permissions
+        run: |
+          python3 - <<'PY'
+          import pathlib
+          import sys
+          import xml.etree.ElementTree as ET
+
+          candidates = list(pathlib.Path("app/build/intermediates").rglob("release/**/AndroidManifest.xml"))
+          if not candidates:
+              print("No merged release manifest found to verify; skipping.")
+              sys.exit(0)
+          checked = 0
+          for manifest_path in candidates:
+              root = ET.parse(manifest_path).getroot()
+              perms = root.findall("uses-permission") + root.findall("uses-permission-sdk-23")
+              if perms:
+                  print(f"ERROR: Merged release manifest {manifest_path} contains permissions: {[p.attrib for p in perms]}", file=sys.stderr)
+                  sys.exit(1)
+              checked += 1
+          print(f"Verified zero permissions across {checked} merged release manifest(s).")
+          PY
+
+      - name: Upload lint report on failure
+        if: failure()
+        uses: actions/upload-artifact@v7
+        with:
+          name: lint-report
+          path: app/build/reports/lint-results-release.*
+          if-no-files-found: ignore

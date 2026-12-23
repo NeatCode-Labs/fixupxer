@@ -8,6 +8,19 @@
 - Coverage spans embedded `https://` preservation (including Wayback Machine), uppercase-scheme and prose/fragment URL extraction, Private Link Guard phase-wide sensitivity tracking and deferred cleaner caching, zero release Logcat output, strict Google Search and `out.reddit.com` redirect unwrapping, narrowed Amazon ASIN canonicalization with regional `m.amazon.*` preservation, Custom Rules pre-transaction limits and chunked multi-part backup recovery, lossless `RuleEditorActivity` draft restoration, bounded single-pass RE2J templates, pure Kotlin Base64URL decoding, single-owner edge-to-edge WindowInsets, off-main-thread `ShareActivity` stream reading and SAF I/O, atomic immutable `ProxyRoster`/`CleanerRegistry` snapshots, Material Components 1.13.0 stable, and Jetifier disabled.
 - Zero Android permissions and 100% offline processing remain unchanged; `androidx.activity:activity-ktx` was added and unused `androidx.preference` was removed. No database schema migration was required.
 
+### Signed release verification
+
+- GitHub APK SHA-256 `0704360e153a550979acdb37df3705beaf737431d338ac65ff72a1a4d430fb89` (built from fresh clone of mirror tag `v2.11.5` @ `5847408a97fca3754f0ef86b20bd482dbdac9a93`; no Play dependency metadata, ownership token, or baseline profile).
+- Play AAB SHA-256 `acddf27646ed8977636b90575b47a79f85f980a95764b6e2b1106b9b624231ef` (built from root commit `2e42fbcee4f8870e605f6038726cd948ce5ffeda`).
+- Play universal APK SHA-256 `a2484c3d6b57b509e5f1f3296f887ff636f1d6d040e20a40b40cea945b218a58`.
+- The root Play bundle and fresh-clone GitHub APK contain package `com.fixupxer`, version `2.11.5` (`67`), minSdk `21`, targetSdk `36`, and zero requested permissions. Release signing matched the project certificate (`78:E3:69:50:96:3A:98:EA:39:FE:30:B9:55:C2:73:64:E1:87:FE:CA:85:A1:AF:6A:D1:09:87:D1:5F:18:EC:2F`).
+- The independent Linux F-Droid build used upstream `fdroiddata` revision `a6663f2bdc1d88169359c8c0c03e837745ee9f60` and recipe SHA-256 `a216bb96ee16a4572686d1538f2bc4aaa98e091c22976ae9f9558154e37dd803` (unsigned APK SHA-256 `c10830685a01bdfec05aa7493a7554330a623e25263e97a1f8c81a31eb162024`). `fdroidserver.common.verify_apks` passed, and after signature copying the APK matched the GitHub APK byte for byte (`0704360e153a550979acdb37df3705beaf737431d338ac65ff72a1a4d430fb89`).
+- The signed mirror APK and AAB-derived Play universal APK passed all four clean/upgrade scenarios on API 35 (32/32 assertions). Upgrades from `2.11.4` (`66`) preserved Light theme and Left-hand settings; `2.11.4` corrupted `m.amazon.co.uk` to `www.amazon.com` while both `2.11.5` builds preserved `m.amazon.co.uk`, embedded `https://` Wayback Machine paths, `/-/en/dp/` canonicalization, and `/gp/video/detail/` non-product paths with zero release Logcat lines.
+
+### Distribution on December 23, 2026
+
+[GitHub v2.11.5](https://github.com/NeatCode-Labs/fixupxer/releases/tag/v2.11.5) was published at 2026-12-23T10:28:36Z with remote asset digest matching the verified local APK. Google Play Console accepted the `2.11.5` (`67`) Production release for a 100% rollout across all 178 targeted countries/regions together with the updated English (`en-US`) full store description (Auto Backup accuracy); Publishing overview and Production track show `In review` with Managed publishing off. F-Droid auto-update will pick up tag `v2.11.5` on its own build schedule.
+
 ## v2.11.4 / 66 - Cleaner vxTwitter and FxTwitter links - December 5, 2026
 
 - Full debug and release unit suites passed with 882 tests each. All 303 instrumentation tests passed on a cold Android 15 (API 35) emulator. There were no failures, errors or skips.

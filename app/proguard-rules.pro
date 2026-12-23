@@ -35,9 +35,7 @@
     @dagger.* <methods>;
 }
 
-# Keep Compose classes
--keep class androidx.compose.** { *; }
--dontwarn androidx.compose.**
+# Keep Kotlin metadata for reflection/coroutines
 -keep class kotlin.Metadata { *; }
 
 # Kotlin Coroutines

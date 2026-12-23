@@ -482,6 +482,191 @@ class LocalBackupManagerTest {
         assertEquals(0, preferencesManager.getRememberedRouteCount())
     }
 
+    @Test
+    fun `restore rollback recovers pre-existing 201+ rules into degraded mode and resumes gate`() = runTest {
+        val exported = manager.exportJson()
+        val codec = RuleBundleCodec()
+        val overLimitRules = (1..201).map { i ->
+            CustomUrlRule(name = "Existing $i", action = RuleAction.RemoveAllParams)
+        }
+        database.customRuleDao().upsertAll(overLimitRules.map(codec::toEntity))
+        whenever(historyRepository.trimHistory(any()))
+            .thenThrow(IllegalStateException("trim failed after rules replaced"))
+
+        assertTrue(manager.restore(exported).isFailure)
+        assertEquals(201, repository.getRules().size)
+        assertEquals(201, repository.overRuleLimitCount.value)
+        assertTrue(repository.awaitSnapshot().rules.isEmpty())
+        assertFalse(rollbackFile().exists())
+        assertNotNull(BrowserViewGate.begin(preferenceEnabled = true, aliasEnabled = true))
+    }
+
+    @Test
+    fun `restore rollback recovers pre-existing up to 200 rules larger than 1 MiB`() = runTest {
+        val exported = manager.exportJson()
+        val codec = RuleBundleCodec()
+        val largeRules = (1..120).map { i ->
+            val bigParams = (1..40).map { j -> "param_${i}_${j}_" + "x".repeat(200) }
+            CustomUrlRule(
+                name = "Large $i",
+                action = RuleAction.RemoveParams(bigParams, ignoreCase = false),
+            )
+        }
+        assertTrue(
+            codec.encodeBundle(largeRules).toByteArray(Charsets.UTF_8).size >
+                Constants.MAX_RULE_BUNDLE_BYTES
+        )
+        database.customRuleDao().upsertAll(largeRules.map(codec::toEntity))
+        whenever(historyRepository.trimHistory(any()))
+            .thenThrow(IllegalStateException("trim failed"))
+
+        assertTrue(manager.restore(exported).isFailure)
+        assertEquals(120, repository.getRules().size)
+        assertEquals(120, repository.awaitSnapshot().rules.size)
+        assertFalse(rollbackFile().exists())
+        assertNotNull(BrowserViewGate.begin(preferenceEnabled = true, aliasEnabled = true))
+    }
+
+    @Test
+    fun `interrupted restore between prefs and rules recovers 201+ rules and releases gate only after recovery`() = runTest {
+        preferencesManager.setBrowserModeEnabled(true)
+        BrowserModeUtils.setBrowserAliasEnabled(context, true)
+        val codec = RuleBundleCodec()
+        val backupCodec = LocalBackupCodec(codec)
+        val overLimitRules = (1..201).map { i ->
+            CustomUrlRule(name = "Interrupted $i", action = RuleAction.RemoveAllParams)
+        }
+        val compactRulesJson = codec.encodeBundleCompact(overLimitRules)
+        val recoveryBackupJson = backupCodec.encodeForRecovery(
+            preferencesManager.exportSettingsSnapshot(),
+            compactRulesJson,
+        )
+        rollbackFile().writeText(
+            JSONObject()
+                .put("format", Constants.RESTORE_ROLLBACK_FORMAT)
+                .put("schemaVersion", Constants.RESTORE_ROLLBACK_SCHEMA_VERSION)
+                .put("backup", JSONObject(recoveryBackupJson))
+                .put("browserAliasEnabled", true)
+                .put("pendingLegacyHistoryLimit", JSONObject.NULL)
+                .toString()
+        )
+
+        // Simulate crash between prefs mutation and rules mutation
+        preferencesManager.setBrowserModeEnabled(false)
+        BrowserModeUtils.setBrowserAliasEnabled(context, false)
+        repository.clear()
+
+        val recovered = manager.recoverInterruptedRestore()
+        assertTrue(recovered.isSuccess)
+        assertTrue(recovered.getOrThrow())
+        assertTrue(preferencesManager.isBrowserModeEnabled())
+        assertTrue(BrowserModeUtils.isBrowserAliasEnabled(context))
+        assertEquals(201, repository.getRules().size)
+        assertEquals(201, repository.overRuleLimitCount.value)
+        assertFalse(rollbackFile().exists())
+        assertNotNull(BrowserViewGate.begin(preferenceEnabled = true, aliasEnabled = true))
+    }
+
+    @Test
+    fun `failed rules rollback retains rollback record and keeps BrowserViewGate paused`() = runTest {
+        val exported = manager.exportJson()
+        val failingRepo: CustomRuleRepository = mock()
+        whenever(failingRepo.getRules()).thenReturn(emptyList())
+        whenever(failingRepo.previewImport(any(), any())).thenReturn(ImportResult(0, 0, 0))
+        whenever(failingRepo.importBundle(any(), any())).thenThrow(IllegalStateException("import boom"))
+        whenever(failingRepo.replaceRulesForRecovery(any())).thenThrow(IllegalStateException("rollback boom"))
+        val ruleCodec = RuleBundleCodec()
+        val failingManager = LocalBackupManager(
+            context,
+            preferencesManager,
+            failingRepo,
+            ruleCodec,
+            LocalBackupCodec(ruleCodec),
+            historyRepository,
+        )
+
+        assertTrue(failingManager.restore(exported).isFailure)
+        assertTrue(rollbackFile().exists())
+        assertEquals(null, BrowserViewGate.begin(preferenceEnabled = true, aliasEnabled = true))
+    }
+
+    @Test
+    fun `restore aborts before any mutation when initial browser alias state read throws`() = runTest {
+        preferencesManager.setBrowserModeEnabled(true)
+        BrowserModeUtils.setBrowserAliasEnabled(context, true)
+        val exported = manager.exportJson()
+        preferencesManager.setBrowserModeEnabled(false)
+        val beforeSettings = preferencesManager.exportSettingsSnapshot()
+        val existingRule = CustomUrlRule(name = "Keep Me", action = RuleAction.RemoveAllParams)
+        repository.save(existingRule)
+
+        val throwingPm: PackageManager = mock()
+        whenever(throwingPm.getComponentEnabledSetting(any())).thenThrow(SecurityException("pm unavailable"))
+        val wrappedContext = object : ContextWrapper(context) {
+            override fun getPackageManager(): PackageManager = throwingPm
+        }
+        val ruleCodec = RuleBundleCodec()
+        val guardedManager = LocalBackupManager(
+            wrappedContext,
+            preferencesManager,
+            repository,
+            ruleCodec,
+            LocalBackupCodec(ruleCodec),
+            historyRepository,
+        )
+
+        assertTrue(guardedManager.restore(exported).isFailure)
+        assertEquals(beforeSettings, preferencesManager.exportSettingsSnapshot())
+        assertEquals(listOf(existingRule.id), repository.getRules().map { it.id })
+        assertFalse(rollbackFile().exists())
+        assertNotNull(BrowserViewGate.begin(preferenceEnabled = true, aliasEnabled = true))
+    }
+
+    @Test
+    fun `rollback retains snapshot and pauses BrowserViewGate when post-rollback alias verification throws`() =
+        runTest {
+            preferencesManager.setBrowserModeEnabled(true)
+            val exported = manager.exportJson()
+            // Start with alias confirmed disabled so a false-defaulting reader would falsely treat throw as false!
+            preferencesManager.setBrowserModeEnabled(false)
+            BrowserModeUtils.setBrowserAliasEnabled(context, false)
+
+            var readCount = 0
+            val flakyPm: PackageManager = mock()
+            whenever(flakyPm.getComponentEnabledSetting(any())).doAnswer {
+                readCount++
+                when (readCount) {
+                    1 -> PackageManager.COMPONENT_ENABLED_STATE_DISABLED // initial snapshot read succeeds
+                    2, 3 -> PackageManager.COMPONENT_ENABLED_STATE_ENABLED // applyBundle verification succeeds
+                    else -> throw SecurityException("pm read failed during rollback verification")
+                }
+            }
+            val wrappedContext = object : ContextWrapper(context) {
+                override fun getPackageManager(): PackageManager = flakyPm
+            }
+            // Trigger rollback after alias was toggled by failing historyRepository.trimHistory
+            whenever(historyRepository.trimHistory(any()))
+                .thenThrow(IllegalStateException("trim failed"))
+
+            val ruleCodec = RuleBundleCodec()
+            val flakyManager = LocalBackupManager(
+                wrappedContext,
+                preferencesManager,
+                repository,
+                ruleCodec,
+                LocalBackupCodec(ruleCodec),
+                historyRepository,
+            )
+
+            assertTrue(flakyManager.restore(exported).isFailure)
+            assertTrue("Rollback record must be retained when alias verification throws", rollbackFile().exists())
+            assertEquals(
+                "BrowserViewGate must stay paused when alias rollback cannot be verified",
+                null,
+                BrowserViewGate.begin(preferenceEnabled = true, aliasEnabled = true),
+            )
+        }
+
     /** Injects a rule that passes structural decode but fails compilation (bad UUID). */
     private fun withInvalidRule(backupJson: String): String {
         val root = JSONObject(backupJson)

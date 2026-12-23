@@ -34,6 +34,7 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.delay
+import org.junit.After
 import org.junit.Before
 import com.fixupxer.PreferencesManager
 
@@ -44,20 +45,26 @@ import com.fixupxer.PreferencesManager
 class BidirectionalConversionTest {
     
     private lateinit var preferencesManager: PreferencesManager
-    
+    private val activeScenarios = mutableListOf<ActivityScenario<*>>()
+
     @Before
     fun setup() {
         preferencesManager = PreferencesManager(InstrumentationRegistry.getInstrumentation().targetContext)
     }
-    
-    
-    private fun launchShareActivityWithText(text: String) {
+
+    @After
+    fun tearDown() {
+        activeScenarios.forEach { runCatching { it.close() } }
+        activeScenarios.clear()
+    }
+
+    private fun launchShareActivityWithText(text: String): ActivityScenario<ShareActivity> {
         val intent = Intent(InstrumentationRegistry.getInstrumentation().targetContext, ShareActivity::class.java).apply {
             action = Intent.ACTION_SEND
             type = "text/plain"
             putExtra(Intent.EXTRA_TEXT, text)
         }
-        ActivityScenario.launch<ShareActivity>(intent)
+        return ActivityScenario.launch<ShareActivity>(intent).also { activeScenarios.add(it) }
     }
     
     // ============ INSTAGRAM BIDIRECTIONAL TESTS ============

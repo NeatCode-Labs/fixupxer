@@ -489,6 +489,15 @@ object ConfigurationStatusDialogHelper {
                     ),
                     DetailSemanticType.OPTIONAL_OFF,
                 )
+            CustomRulesEffectiveStatus.OVER_RULE_LIMIT ->
+                DetailLine(
+                    context.getString(
+                        R.string.configuration_status_custom_rules_over_limit,
+                        status.totalCount,
+                        com.fixupxer.utils.Constants.MAX_CUSTOM_RULES,
+                    ),
+                    DetailSemanticType.ATTENTION,
+                )
         }
     }
 

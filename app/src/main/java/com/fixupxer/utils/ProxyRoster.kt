@@ -21,15 +21,17 @@
 package com.fixupxer.utils
 
 import com.fixupxer.processing.UrlNormalizer
+import java.util.Collections
 
 /**
  * Process-wide per-platform roster of custom domains and disabled built-in targets.
  *
  * Built-in catalog entries live in [AlternativeFrontendCatalog]; this object tracks
- * user overrides (custom additions and built-in removals) as immutable snapshots
- * swapped via @Volatile fields.
+ * user overrides (custom additions and built-in removals) together with their
+ * monotonic revision in a single immutable snapshot swapped via one `@Volatile` reference.
  *
- * Thread safety: each platform snapshot is replaced atomically on mutation.
+ * Thread safety: all mutations synchronize and swap the full state+revision atomically;
+ * reads observe a consistent snapshot without torn revision/state pairs.
  */
 object ProxyRoster {
 
@@ -45,58 +47,109 @@ object ProxyRoster {
         val knownDomains: Map<ProxyPlatform, List<String>>,
     )
 
-    @Volatile
-    var revision: Long = 0L
-        private set
-
-    @Synchronized
-    fun snapshot(): Snapshot = Snapshot(
-        revision,
-        ProxyPlatform.entries.associateWith(::activeTargets),
-        ProxyPlatform.entries.associateWith { platform ->
-            (AlternativeFrontendCatalog.sourceDomains(platform) + allKnownDomains(platform)).distinct()
-        },
-    )
-
     private data class PlatformState(
-        val customDomains: List<String> = emptyList(),
-        val disabledBuiltInIds: Set<String> = emptySet(),
+        val customDomains: List<String> = Collections.emptyList(),
+        val disabledBuiltInIds: Set<String> = Collections.emptySet(),
     )
 
+    private data class RosterState(
+        val revision: Long = 0L,
+        val states: Map<ProxyPlatform, PlatformState> = Collections.emptyMap(),
+    )
+
+    private fun freezeList(items: List<String>): List<String> =
+        if (items.isEmpty()) Collections.emptyList() else Collections.unmodifiableList(ArrayList(items))
+
+    private fun freezeSet(items: Set<String>): Set<String> =
+        if (items.isEmpty()) Collections.emptySet() else Collections.unmodifiableSet(LinkedHashSet(items))
+
+    private fun freezeStateMap(map: Map<ProxyPlatform, PlatformState>): Map<ProxyPlatform, PlatformState> =
+        if (map.isEmpty()) Collections.emptyMap() else Collections.unmodifiableMap(LinkedHashMap(map))
+
     @Volatile
-    private var states: Map<ProxyPlatform, PlatformState> = emptyMap()
+    private var rosterState: RosterState = RosterState()
+
+    val revision: Long
+        get() = rosterState.revision
+
+    fun snapshot(): Snapshot {
+        val current = rosterState
+        val activeMap = LinkedHashMap<ProxyPlatform, List<FrontendTarget>>(ProxyPlatform.entries.size)
+        val knownMap = LinkedHashMap<ProxyPlatform, List<String>>(ProxyPlatform.entries.size)
+        ProxyPlatform.entries.forEach { platform ->
+            val state = current.states[platform] ?: PlatformState()
+            activeMap[platform] = Collections.unmodifiableList(ArrayList(activeTargetsFrom(platform, state)))
+            knownMap[platform] = Collections.unmodifiableList(
+                ArrayList((AlternativeFrontendCatalog.sourceDomains(platform) + allKnownDomainsFrom(platform, state)).distinct()),
+            )
+        }
+        return Snapshot(
+            revision = current.revision,
+            activeTargets = Collections.unmodifiableMap(activeMap),
+            knownDomains = Collections.unmodifiableMap(knownMap),
+        )
+    }
 
     private fun stateFor(platform: ProxyPlatform): PlatformState =
-        states[platform] ?: PlatformState()
+        rosterState.states[platform] ?: PlatformState()
 
     @Synchronized
     private fun updatePlatform(platform: ProxyPlatform, transform: (PlatformState) -> PlatformState) {
-        val current = states.toMutableMap()
-        current[platform] = transform(stateFor(platform))
-        states = current
-        revision++
+        val current = rosterState
+        val updatedStates = LinkedHashMap(current.states)
+        val transformed = transform(current.states[platform] ?: PlatformState())
+        updatedStates[platform] = PlatformState(
+            customDomains = freezeList(transformed.customDomains),
+            disabledBuiltInIds = freezeSet(transformed.disabledBuiltInIds),
+        )
+        rosterState = RosterState(
+            revision = current.revision + 1L,
+            states = freezeStateMap(updatedStates),
+        )
+        BrowserViewGate.invalidate()
+    }
+
+    /**
+     * Atomically replaces custom proxies and disabled built-ins across all platforms
+     * in a single immutable snapshot swap and a single revision increment.
+     * Platforms omitted from either map are reset to empty for that field.
+     */
+    @Synchronized
+    fun replaceAll(
+        customProxies: Map<ProxyPlatform, List<String>>,
+        disabledBuiltIns: Map<ProxyPlatform, Set<String>>,
+    ) {
+        val current = rosterState
+        val nextStates = LinkedHashMap<ProxyPlatform, PlatformState>()
+        ProxyPlatform.entries.forEach { platform ->
+            val customs = freezeList(customProxies[platform].orEmpty())
+            val disabled = freezeSet(disabledBuiltIns[platform].orEmpty())
+            if (customs.isNotEmpty() || disabled.isNotEmpty()) {
+                nextStates[platform] = PlatformState(customDomains = customs, disabledBuiltInIds = disabled)
+            }
+        }
+        rosterState = RosterState(
+            revision = current.revision + 1L,
+            states = freezeStateMap(nextStates),
+        )
         BrowserViewGate.invalidate()
     }
 
     fun setCustomProxies(platform: ProxyPlatform, proxies: List<String>) {
-        updatePlatform(platform) { it.copy(customDomains = proxies.toList()) }
+        updatePlatform(platform) { it.copy(customDomains = freezeList(proxies)) }
     }
 
     fun getCustomProxies(platform: ProxyPlatform): List<String> =
         stateFor(platform).customDomains
 
     fun setDisabledBuiltIns(platform: ProxyPlatform, ids: Set<String>) {
-        updatePlatform(platform) { it.copy(disabledBuiltInIds = ids.toSet()) }
+        updatePlatform(platform) { it.copy(disabledBuiltInIds = freezeSet(ids)) }
     }
 
     fun getDisabledBuiltIns(platform: ProxyPlatform): Set<String> =
         stateFor(platform).disabledBuiltInIds
 
-    /**
-     * Active selectable targets: enabled built-ins (catalog order) then custom entries.
-     */
-    fun activeTargets(platform: ProxyPlatform): List<FrontendTarget> {
-        val state = stateFor(platform)
+    private fun activeTargetsFrom(platform: ProxyPlatform, state: PlatformState): List<FrontendTarget> {
         val builtIn = AlternativeFrontendCatalog.builtIn(platform)
             .filterNot { it.id in state.disabledBuiltInIds }
         val custom = state.customDomains.map { domain ->
@@ -112,18 +165,30 @@ object ProxyRoster {
     }
 
     /**
+     * Active selectable targets: enabled built-ins (catalog order) then custom entries.
+     */
+    fun activeTargets(platform: ProxyPlatform): List<FrontendTarget> =
+        activeTargetsFrom(platform, stateFor(platform))
+
+    private fun allKnownDomainsFrom(platform: ProxyPlatform, state: PlatformState): List<String> {
+        val builtInDomains = AlternativeFrontendCatalog.builtIn(platform).map { it.domain }
+        val legacy = AlternativeFrontendCatalog.legacyDomains(platform)
+        return (builtInDomains + state.customDomains + legacy).distinct()
+    }
+
+    /**
      * Every domain recognised for a platform (built-in including disabled, custom, legacy).
      * Used to detect old pasted links regardless of current user selection.
      */
-    fun allKnownDomains(platform: ProxyPlatform): List<String> {
-        val builtInDomains = AlternativeFrontendCatalog.builtIn(platform).map { it.domain }
-        val customDomains = stateFor(platform).customDomains
-        val legacy = AlternativeFrontendCatalog.legacyDomains(platform)
-        return (builtInDomains + customDomains + legacy).distinct()
-    }
+    fun allKnownDomains(platform: ProxyPlatform): List<String> =
+        allKnownDomainsFrom(platform, stateFor(platform))
 
-    fun allKnownDomainsAllPlatforms(): Set<String> =
-        ProxyPlatform.entries.flatMap { allKnownDomains(it) }.toSet()
+    fun allKnownDomainsAllPlatforms(): Set<String> {
+        val currentStates = rosterState.states
+        return ProxyPlatform.entries.flatMap { platform ->
+            allKnownDomainsFrom(platform, currentStates[platform] ?: PlatformState())
+        }.toSet()
+    }
 
     /**
      * Resolve a [FrontendTarget] by [domain] among all built-ins (including disabled)
@@ -146,18 +211,20 @@ object ProxyRoster {
     /** Clears all platform state — test helper. */
     @Synchronized
     fun reset() {
-        states = emptyMap()
-        revision++
+        val current = rosterState
+        rosterState = RosterState(revision = current.revision + 1L, states = Collections.emptyMap())
         BrowserViewGate.invalidate()
     }
 
     /** Clears state for a single platform — used by legacy store facades. */
     @Synchronized
     fun resetPlatform(platform: ProxyPlatform) {
-        val current = states.toMutableMap()
-        current.remove(platform)
-        states = current
-        revision++
+        val current = rosterState
+        val updatedStates = LinkedHashMap(current.states).apply { remove(platform) }
+        rosterState = RosterState(
+            revision = current.revision + 1L,
+            states = freezeStateMap(updatedStates),
+        )
         BrowserViewGate.invalidate()
     }
 
@@ -284,8 +351,12 @@ object ProxyRoster {
         }
     }
 
-    private fun currentCustomProxies(): Map<ProxyPlatform, List<String>> =
-        ProxyPlatform.entries.associateWith(::getCustomProxies)
+    private fun currentCustomProxies(): Map<ProxyPlatform, List<String>> {
+        val currentStates = rosterState.states
+        return ProxyPlatform.entries.associateWith { platform ->
+            currentStates[platform]?.customDomains.orEmpty()
+        }
+    }
 
     private fun buildReservedDomainList(
         customProxies: Map<ProxyPlatform, List<String>> = currentCustomProxies(),

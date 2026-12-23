@@ -25,6 +25,7 @@ import com.fixupxer.cleaners.cache.CleanerCache
 import com.fixupxer.cleaners.model.ProcessingResult
 import com.fixupxer.processing.ChangeOperation
 import com.fixupxer.processing.ChangeOperationType
+import com.fixupxer.processing.LinkLeakAnalyzer
 import com.fixupxer.processing.PipelineStatus
 import com.fixupxer.processing.UrlNormalizer
 import com.fixupxer.utils.Constants
@@ -62,9 +63,19 @@ class CleanerService @Inject constructor(
      */
     fun deepCleanWithDetails(url: String, maxPasses: Int = 5): ProcessingResult {
         val namespace = "${System.identityHashCode(registry)}:${registry.revision}:${ProxyRoster.revision}:$maxPasses"
-        val cached = cache.getOrCompute(url, namespace) {
+        val cached = cache.getOrCompute(
+            url = url,
+            namespace = namespace,
+            shouldCache = { it.status == PipelineStatus.COMPLETE && !it.touchedSensitiveData }
+        ) {
             val result = performDeepCleanWithDetails(url, maxPasses)
-            CachedCleanResult(result.cleanedUrl, result.operations, result.totalPasses, result.status)
+            CachedCleanResult(
+                cleanedUrl = result.cleanedUrl,
+                operations = result.operations,
+                totalPasses = result.totalPasses,
+                status = result.status,
+                touchedSensitiveData = result.touchedSensitiveData,
+            )
         }
 
         return ProcessingResult(
@@ -73,7 +84,72 @@ class CleanerService @Inject constructor(
             operations = cached.operations,
             totalPasses = cached.totalPasses,
             status = cached.status,
+            touchedSensitiveData = cached.touchedSensitiveData,
         )
+    }
+
+    data class PendingCacheWrite(
+        val url: String,
+        val namespace: String,
+        val entry: CachedCleanResult,
+        val generation: Long,
+    )
+
+    data class DeferredCleanResult(
+        val result: ProcessingResult,
+        val pendingCacheWrite: PendingCacheWrite?,
+    )
+
+    /**
+     * Clean a URL without immediately mutating [CleanerCache]. Callers commit
+     * [DeferredCleanResult.pendingCacheWrite] only after the entire pipeline
+     * completes cleanly without sensitive findings or errors.
+     */
+    fun deepCleanWithDeferredCache(
+        url: String,
+        maxPasses: Int = 5,
+        allowCacheRead: Boolean = true,
+    ): DeferredCleanResult {
+        val namespace = "${System.identityHashCode(registry)}:${registry.revision}:${ProxyRoster.revision}:$maxPasses"
+        val lookup = cache.lookup(url, namespace)
+        if (allowCacheRead && lookup.entry != null) {
+            val cached = lookup.entry
+            return DeferredCleanResult(
+                result = ProcessingResult(
+                    originalUrl = url,
+                    cleanedUrl = cached.cleanedUrl,
+                    operations = cached.operations,
+                    totalPasses = cached.totalPasses,
+                    status = cached.status,
+                    touchedSensitiveData = cached.touchedSensitiveData,
+                ),
+                pendingCacheWrite = null,
+            )
+        }
+        val computed = performDeepCleanWithDetails(url, maxPasses)
+        val pending = if (computed.status == PipelineStatus.COMPLETE && !computed.touchedSensitiveData) {
+            PendingCacheWrite(
+                url = url,
+                namespace = namespace,
+                entry = CachedCleanResult(
+                    cleanedUrl = computed.cleanedUrl,
+                    operations = computed.operations,
+                    totalPasses = computed.totalPasses,
+                    status = computed.status,
+                    touchedSensitiveData = computed.touchedSensitiveData,
+                ),
+                generation = lookup.generation,
+            )
+        } else {
+            null
+        }
+        return DeferredCleanResult(computed, pending)
+    }
+
+    fun commitCacheWrites(writes: List<PendingCacheWrite>) {
+        writes.forEach { write ->
+            cache.storeIfUnchanged(write.url, write.namespace, write.entry, write.generation)
+        }
     }
 
     /**
@@ -87,14 +163,14 @@ class CleanerService @Inject constructor(
         
         if (detailedLogging) {
             Timber.d("===== URL Cleaning Start =====")
-            Timber.d(
-                "Original URL host=${UrlNormalizer.extractAsciiHost(url) ?: "unknown"}, length=${url.length}"
-            )
+            Timber.d("Original URL length=${url.length}")
             Timber.d("Max passes: $maxPasses")
         }
         
         var current = url
         var passCount = 0
+        var hadCleanerError = false
+        var touchedSensitiveData = false
         val seen = mutableSetOf(url)
         val operations = mutableListOf<ChangeOperation>()
         
@@ -114,48 +190,54 @@ class CleanerService @Inject constructor(
                 if (detailedLogging) {
                     Timber.d("No cleaners match URL, stopping")
                 }
-                return processingResult(url, current, operations, passCount)
+                val finalStatus = if (hadCleanerError) PipelineStatus.CLEANER_ERROR else PipelineStatus.COMPLETE
+                return processingResult(url, current, operations, passCount, finalStatus, touchedSensitiveData)
             }
             
             // Apply cleaners in sequence (extraction → conversion → parameter removal)
-            val next = cleaners
-                .sortedBy { it.priority }
-                .asSequence()
-                .fold(current) { urlToClean, cleaner ->
-                    
-                    if (detailedLogging) {
-                        Timber.d("Applying cleaner: ${cleaner.id}")
-                    }
-                    
-                    try {
-                        val cleaned = cleaner.clean(urlToClean)
-                        if (cleaned != urlToClean) {
-                            operations.addBounded(
-                                operationForCleanerChange(
-                                    cleaner = cleaner,
-                                    originalUrl = urlToClean,
-                                    cleanedUrl = cleaned
-                                )
-                            )
+            var next = current
+            for (cleaner in cleaners.sortedBy { it.priority }) {
+                if (detailedLogging) {
+                    Timber.d("Applying cleaner: ${cleaner.id}")
+                }
+                val urlToClean = next
+                try {
+                    val cleaned = cleaner.clean(urlToClean)
+                    if (cleaned != urlToClean) {
+                        if (LinkLeakAnalyzer.analyze(cleaned).isNotEmpty()) {
+                            touchedSensitiveData = true
+                        }
+                        val operation = operationForCleanerChange(
+                            cleaner = cleaner,
+                            originalUrl = urlToClean,
+                            cleanedUrl = cleaned
+                        )
+                        operations.addBounded(operation)
 
-                            Timber.d(
-                                "Cleaner ${cleaner.id} modified URL " +
-                                    "(host=${UrlNormalizer.extractAsciiHost(cleaned) ?: "unknown"})"
-                            )
-                        } else if (detailedLogging) {
+                        Timber.d("Cleaner ${cleaner.id} modified URL")
+                        next = cleaned
+                        if (operation.type == ChangeOperationType.REDIRECT_EXTRACTED) {
+                            // Re-dispatch cleaners for the extracted destination on the next pass
+                            // before running lower-priority cleaners (such as GeneralTrackingCleaner),
+                            // so destination-specific preservation rules always run first.
+                            break
+                        }
+                    } else {
+                        if (detailedLogging) {
                             Timber.d("Cleaner ${cleaner.id} made no changes")
                         }
-                        cleaned
-                    } catch (e: Exception) {
-                        // Crash-safe: log error and continue with original URL
-                        Timber.e(
-                            e,
-                            "Cleaner ${cleaner.id} failed " +
-                                "(host=${UrlNormalizer.extractAsciiHost(urlToClean) ?: "unknown"})"
-                        )
-                        urlToClean
+                        if (cleaner.shouldPreserveUnchanged(urlToClean)) {
+                            break
+                        }
                     }
+                } catch (e: kotlinx.coroutines.CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    // Crash-safe: record incomplete cleaner status and continue with original URL
+                    hadCleanerError = true
+                    Timber.e("Cleaner ${cleaner.id} failed (${e.javaClass.simpleName})")
                 }
+            }
             
             passCount++
             
@@ -164,18 +246,16 @@ class CleanerService @Inject constructor(
                 if (detailedLogging) {
                     Timber.d("URL stabilized after $passCount passes")
                     Timber.d("===== URL Cleaning Complete =====")
-                    Timber.d(
-                        "Final URL host=${UrlNormalizer.extractAsciiHost(current) ?: "unknown"}, " +
-                            "length=${current.length}"
-                    )
+                    Timber.d("Final URL length=${current.length}")
                 } else {
                     Timber.d("URL stabilized after $passCount passes")
                 }
-                return processingResult(url, current, operations, passCount)
+                val finalStatus = if (hadCleanerError) PipelineStatus.CLEANER_ERROR else PipelineStatus.COMPLETE
+                return processingResult(url, current, operations, passCount, finalStatus, touchedSensitiveData)
             }
             
             if (!seen.add(next)) {
-                return processingResult(url, next, operations, passCount, PipelineStatus.CYCLE)
+                return processingResult(url, next, operations, passCount, PipelineStatus.CYCLE, touchedSensitiveData)
             }
             current = next
         }
@@ -183,13 +263,10 @@ class CleanerService @Inject constructor(
         if (detailedLogging) {
             Timber.d("Reached max passes ($maxPasses)")
             Timber.d("===== URL Cleaning Complete =====")
-            Timber.d(
-                "Final URL host=${UrlNormalizer.extractAsciiHost(current) ?: "unknown"}, " +
-                    "length=${current.length}"
-            )
+            Timber.d("Final URL length=${current.length}")
         }
         
-        return processingResult(url, current, operations, passCount, PipelineStatus.HOP_LIMIT)
+        return processingResult(url, current, operations, passCount, PipelineStatus.HOP_LIMIT, touchedSensitiveData)
     }
 
     private fun processingResult(
@@ -198,12 +275,14 @@ class CleanerService @Inject constructor(
         operations: List<ChangeOperation>,
         totalPasses: Int,
         status: PipelineStatus = PipelineStatus.COMPLETE,
+        touchedSensitiveData: Boolean = false,
     ) = ProcessingResult(
         originalUrl = originalUrl,
         cleanedUrl = cleanedUrl,
         operations = operations.toList(),
         totalPasses = totalPasses,
         status = status,
+        touchedSensitiveData = touchedSensitiveData,
     )
 
     private fun operationForCleanerChange(
@@ -216,7 +295,9 @@ class CleanerService @Inject constructor(
         val removedNames = extractRemovedParameterNames(originalUrl, cleanedUrl)
 
         return when {
-            fromHost != toHost || cleaner.priority == UrlCleaner.PRIORITY_EXTRACTION ->
+            fromHost != toHost ||
+                cleaner.priority == UrlCleaner.PRIORITY_EXTRACTION ||
+                cleaner.isRedirectExtraction(originalUrl, cleanedUrl) ->
                 ChangeOperation(
                     type = ChangeOperationType.REDIRECT_EXTRACTED,
                     source = cleaner.displayName,
@@ -252,7 +333,9 @@ class CleanerService @Inject constructor(
     private fun extractParameterNames(url: String): List<String> {
         val queryStart = url.indexOf('?')
         if (queryStart == -1) return emptyList()
-        
+        val fragmentBeforeQuery = url.indexOf('#')
+        if (fragmentBeforeQuery in 0 until queryStart) return emptyList()
+
         val queryEnd = url.indexOf('#', queryStart)
         val query = if (queryEnd > -1) {
             url.substring(queryStart + 1, queryEnd)

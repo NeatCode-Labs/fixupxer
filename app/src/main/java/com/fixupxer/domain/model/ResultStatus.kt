@@ -80,6 +80,8 @@ private fun extractComparableHost(url: String): String? {
 private fun extractQuery(url: String): String? {
     val queryStart = url.indexOf('?')
     if (queryStart < 0) return null
-    val fragmentStart = url.indexOf('#', queryStart)
-    return url.substring(queryStart + 1, if (fragmentStart >= 0) fragmentStart else url.length)
+    val fragmentStart = url.indexOf('#')
+    if (fragmentStart in 0 until queryStart) return null
+    val fragmentAfterQuery = url.indexOf('#', queryStart)
+    return url.substring(queryStart + 1, if (fragmentAfterQuery >= 0) fragmentAfterQuery else url.length)
 }

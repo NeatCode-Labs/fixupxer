@@ -22,6 +22,7 @@ package com.fixupxer.ui.helpers
 import android.app.Activity
 import android.content.ComponentName
 import android.content.Context
+import android.content.ContextWrapper
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.net.Uri
@@ -54,40 +55,53 @@ object UrlActionHelper {
             }
             true
         } catch (e: Exception) {
-            Timber.e(e, "Error copying to clipboard")
+            Timber.e("Error copying to clipboard (error=%s)", e.javaClass.simpleName)
             if (showFeedback) SnackbarHelper.showShort(anchor, activity.getString(R.string.error_copying_url))
             false
         }
     }
 
-    fun shareUrl(anchor: View, activity: Activity, url: String, showError: Boolean = true): Boolean {
+    fun shareUrl(anchor: View, context: Context, url: String, showError: Boolean = true): Boolean {
         if (url.isEmpty()) {
-            if (showError) SnackbarHelper.showShort(anchor, activity.getString(R.string.no_url_to_share))
+            if (showError) SnackbarHelper.showShort(anchor, context.getString(R.string.no_url_to_share))
             return false
         }
         return try {
-            activity.startActivity(createShareChooser(activity, url))
+            val hostActivity = context.findActivity()
+            val launchContext = hostActivity ?: context
+            val chooser = createShareChooser(launchContext, url).apply {
+                if (hostActivity == null) {
+                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                }
+            }
+            launchContext.startActivity(chooser)
             true
         } catch (e: Exception) {
-            Timber.e(e, "Error sharing URL")
-            if (showError) SnackbarHelper.showShort(anchor, activity.getString(R.string.error_sharing_url))
+            Timber.e("Error sharing URL (error=%s)", e.javaClass.simpleName)
+            if (showError) SnackbarHelper.showShort(anchor, context.getString(R.string.error_sharing_url))
             false
         }
     }
 
-    internal fun createShareChooser(activity: Activity, url: String): Intent {
+    internal fun createShareChooser(context: Context, url: String): Intent {
         val shareIntent = Intent(Intent.ACTION_SEND).apply {
             putExtra(Intent.EXTRA_TEXT, url)
             putExtra(EXTRA_SKIP_AUTO_SHARE, true)
             type = "text/plain"
         }
-        return Intent.createChooser(shareIntent, activity.getString(R.string.share_via)).apply {
+        return Intent.createChooser(shareIntent, context.getString(R.string.share_via)).apply {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
                 putExtra(Intent.EXTRA_EXCLUDE_COMPONENTS, arrayOf(
-                    ComponentName(activity.packageName, com.fixupxer.ui.ShareActivity::class.java.name),
+                    ComponentName(context.packageName, com.fixupxer.ui.ShareActivity::class.java.name),
                 ))
             }
         }
+    }
+
+    private tailrec fun Context.findActivity(): Activity? = when (this) {
+        is Activity -> this
+        is ContextWrapper -> baseContext?.findActivity()
+        else -> null
     }
 
     fun openUrl(anchor: View, activity: Activity, url: String) {
@@ -113,7 +127,7 @@ object UrlActionHelper {
             }
             activity.startActivity(intent)
         } catch (e: Exception) {
-            Timber.e(e, "Error opening URL")
+            Timber.e("Error opening URL (error=%s)", e.javaClass.simpleName)
             SnackbarHelper.showShort(anchor, activity.getString(R.string.error_browser))
         }
     }
@@ -154,7 +168,7 @@ object UrlActionHelper {
                         activity.startActivity(Intent(baseIntent).setComponent(preferredTarget))
                         return true
                     } catch (error: RuntimeException) {
-                        Timber.w(error, "Preferred browser could not launch; showing browser choices")
+                        Timber.w("Preferred browser could not launch; showing browser choices (error=%s)", error.javaClass.simpleName)
                     }
                 }
             }
@@ -243,7 +257,7 @@ object UrlActionHelper {
             }
             true
         } catch (e: Exception) {
-            Timber.e(e, "Error opening URL in an external browser")
+            Timber.e("Error opening URL in an external browser (error=%s)", e.javaClass.simpleName)
             SnackbarHelper.showShort(anchor, activity.getString(R.string.error_browser))
             false
         }

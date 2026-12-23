@@ -23,6 +23,7 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.fixupxer.UrlProcessor
 import com.fixupxer.domain.repository.UrlRepository
+import com.fixupxer.processing.PipelineStatus
 import com.fixupxer.utils.InputValidator
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.CancellationException
@@ -79,6 +80,10 @@ class ProcessTextViewModel @Inject constructor(
                 val result = withTimeout(1_000) {
                     urlRepository.processSharedUrl(url)
                 }
+                if (result.status != PipelineStatus.COMPLETE || result.leakFindings.isNotEmpty()) {
+                    _uiState.value = ProcessTextUiState.OpenPreview(originalText)
+                    return@launch
+                }
                 _uiState.value = ProcessTextUiState.ReplaceInline(result.url)
             } catch (e: TimeoutCancellationException) {
                 Timber.w("Process Text processing timed out")
@@ -87,7 +92,7 @@ class ProcessTextViewModel @Inject constructor(
                 // Never swallow coroutine cancellation (e.g. ViewModel clearing).
                 throw e
             } catch (e: Exception) {
-                Timber.e(e, "Process Text processing failed")
+                Timber.e("Process Text processing failed (${e.javaClass.simpleName})")
                 _uiState.value = ProcessTextUiState.OpenPreview(originalText)
             }
         }

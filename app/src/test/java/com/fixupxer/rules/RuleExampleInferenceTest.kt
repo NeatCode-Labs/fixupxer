@@ -218,6 +218,43 @@ class RuleExampleInferenceTest {
     }
 
     @Test
+    fun `resolves single-parameter decode mode overlap by priority NONE then PERCENT_ONCE then FORM_ONCE then BASE64URL`() {
+        val plainDest = "https://destination.example/path"
+        val plainInferred = inferred("https://wrapper.example/?u=$plainDest", plainDest)
+        assertEquals(
+            RuleAction.ExtractRedirect("u", decodeMode = RedirectDecodeMode.NONE),
+            plainInferred.action,
+        )
+
+        val percentOnlyDest = "https://destination.example/path?a=1"
+        val percentInferred = inferred(
+            "https://wrapper.example/?u=https%3A%2F%2Fdestination.example%2Fpath%3Fa%3D1",
+            percentOnlyDest,
+        )
+        assertEquals(
+            RuleAction.ExtractRedirect("u", decodeMode = RedirectDecodeMode.PERCENT_ONCE),
+            percentInferred.action,
+        )
+    }
+
+    @Test
+    fun `truncates inferred rule name to 120 UTF-16 chars while keeping full host in scope`() {
+        val longLabel = "a".repeat(50)
+        val longHost = "$longLabel.$longLabel.$longLabel.example.com"
+        assertTrue(longHost.length > 120)
+
+        val result = inferred(
+            "https://$longHost/article?id=1&utm_source=mail",
+            "https://$longHost/article?id=1",
+        )
+
+        assertTrue("Expected truncated name <= 120, got ${result.draft.name.length}", result.draft.name.length <= 120)
+        assertEquals(RuleScope.ExactHost(longHost), result.draft.includeScope)
+        // Must compile cleanly with RuleCompiler without throwing "Rule name is too long".
+        RuleCompiler().compile(result.draft)
+    }
+
+    @Test
     fun `rejects non-http redirect output`() {
         val result = inference.infer(
             "https://wrapper.example/?target=ftp%3A%2F%2Fdestination.example%2Ffile",
@@ -225,6 +262,22 @@ class RuleExampleInferenceTest {
         )
 
         assertRejected(result, RuleExampleInferenceRejectionReason.INVALID_REDIRECT_OUTPUT)
+    }
+
+    @Test
+    fun `rejects Unicode fullwidth hex percent escapes in inference`() {
+        val literalResult = inference.infer(
+            "https://wrapper.example/?target=https%3A%2F%2Fdestination.example%2F%\uFF14\uFF11",
+            "https://destination.example/%\uFF14\uFF11"
+        )
+        assertTrue(literalResult is RuleExampleInferenceResult.Rejected)
+
+        // Must also reject FORM_ONCE bypass where URLDecoder would decode %４１ to 'A'
+        val formBypassResult = inference.infer(
+            "https://wrapper.example/?target=https%3A%2F%2Fdestination.example%2F%\uFF14\uFF11",
+            "https://destination.example/A"
+        )
+        assertTrue(formBypassResult is RuleExampleInferenceResult.Rejected)
     }
 
     @Test

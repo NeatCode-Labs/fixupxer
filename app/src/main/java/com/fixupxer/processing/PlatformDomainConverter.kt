@@ -135,13 +135,31 @@ object PlatformDomainConverter {
             else -> url
         }
     } catch (e: Exception) {
-        Timber.e(e, "Error applying domain conversions")
+        Timber.e("Error applying domain conversions (${e.javaClass.simpleName})")
         url
     }
 
     // ---------------------------------------------------------------------
     // Detection
     // ---------------------------------------------------------------------
+
+    fun detectPlatform(url: String): ProxyPlatform? {
+        if (url.isBlank()) return null
+        val host = UrlNormalizer.extractAsciiHost(url)
+        return when {
+            isInstagramUrl(url) -> ProxyPlatform.INSTAGRAM
+            isKnownXUrl(url) -> ProxyPlatform.X
+            isFacebookUrl(url) -> ProxyPlatform.FACEBOOK
+            isTikTokUrl(url) -> ProxyPlatform.TIKTOK
+            isBlueskyUrl(url) || (isBlueskyHost(url) && !isBaseOrWwwHost(host, Constants.BLUESKY_DOMAIN)) ->
+                ProxyPlatform.BLUESKY
+            isRedditUrl(url) -> ProxyPlatform.REDDIT
+            isYouTubeUrl(url) -> ProxyPlatform.YOUTUBE
+            isPinterestUrl(url) -> ProxyPlatform.PINTEREST
+            isThreadsUrl(url) -> ProxyPlatform.THREADS
+            else -> null
+        }
+    }
 
     fun isInstagramUrl(url: String): Boolean =
         UrlNormalizer.urlMatchesAnyDomain(

@@ -32,12 +32,21 @@ object AmazonCleaner : UrlCleaner {
     override val displayName = "Amazon"
     override val category = CleanerCategory.E_COMMERCE
     
-    // Common Amazon domains
-    private val amazonDomains = listOf(
-        "amazon.com", "amazon.co.uk", "amazon.de", "amazon.fr", 
+    // Amazon regional storefront domains
+    private val amazonStorefrontDomains = listOf(
+        "amazon.com", "amazon.co.uk", "amazon.de", "amazon.fr",
         "amazon.it", "amazon.es", "amazon.ca", "amazon.co.jp",
-        "amazon.in", "amazon.com.br", "amazon.com.mx", "amazon.com.au",
-        "amzn.to", "amzn.eu", "amzn.asia"
+        "amazon.in", "amazon.com.br", "amazon.com.mx", "amazon.com.au"
+    )
+    private val amazonShortDomains = listOf("amzn.to", "amzn.eu", "amzn.asia")
+    private val amazonDomains = amazonStorefrontDomains + amazonShortDomains
+
+    private const val LOCALE_PREFIX = "(?:/-/[A-Za-z]{2}(?:[-_][A-Za-z]{2})?)?"
+
+    private val productPathPatterns = listOf(
+        Regex("^$LOCALE_PREFIX/(?:(?!stores/|wishlist/|registry/|hz/|gp/|exec/|s/|b/|gift-cards/)[^/]+/)?dp/([A-Z0-9]{10})(?:/.*)?$"),
+        Regex("^$LOCALE_PREFIX/gp/(?:product|aw/d)/([A-Z0-9]{10})(?:/.*)?$"),
+        Regex("^$LOCALE_PREFIX/exec/obidos/ASIN/([A-Z0-9]{10})(?:/.*)?$")
     )
     
     // Comprehensive Amazon tracking parameters
@@ -197,35 +206,29 @@ object AmazonCleaner : UrlCleaner {
     }
     
     private fun extractProductId(url: String): String? {
-        // Amazon product IDs are typically 10 characters (B00XXXXXX format)
-        val patterns = listOf(
-            // /dp/PRODUCTID format
-            Regex("/dp/([A-Z0-9]{10})"),
-            // /gp/product/PRODUCTID format
-            Regex("/gp/product/([A-Z0-9]{10})"),
-            // /exec/obidos/ASIN/PRODUCTID format
-            Regex("/exec/obidos/ASIN/([A-Z0-9]{10})"),
-            // Sometimes in the path like /Product-Name/PRODUCTID
-            Regex("/([A-Z0-9]{10})(?:/|\\?|$)")
-        )
-        
-        for (pattern in patterns) {
-            pattern.find(url)?.let { match ->
+        // Only canonicalize explicit product paths on Amazon storefronts (never shorteners,
+        // wishlists, stores, or query strings).
+        val domain = extractDomain(url) ?: return null
+        if (domain in amazonShortDomains) return null
+        val path = StrictRedirectExtractor.rawPath(url)
+        if (path.isEmpty()) return null
+        for (pattern in productPathPatterns) {
+            pattern.find(path)?.let { match ->
                 return match.groupValues[1]
             }
         }
-        
         return null
     }
     
     private fun extractDomain(url: String): String? {
         val host = UrlNormalizer.extractAsciiHost(url) ?: return null
         return host.takeIf { candidate ->
-            amazonDomains.any { domain ->
+            amazonStorefrontDomains.any { domain ->
                 candidate == domain ||
                     candidate == "www.$domain" ||
+                    candidate == "m.$domain" ||
                     candidate == "smile.$domain"
             }
         }
     }
-} 
+}

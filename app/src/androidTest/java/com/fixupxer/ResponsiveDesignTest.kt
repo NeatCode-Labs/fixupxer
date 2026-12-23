@@ -43,27 +43,27 @@ import org.junit.runner.RunWith
 class ResponsiveDesignTest {
     @Test
     fun testPortraitOrientation() {
-        val scenario = ActivityScenario.launch(MainActivity::class.java)
-        
-        // Set to portrait
-        scenario.onActivity { activity ->
-            activity.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
+        ActivityScenario.launch(MainActivity::class.java).use { scenario ->
+            // Set to portrait
+            scenario.onActivity { activity ->
+                activity.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
+            }
+
+            Thread.sleep(1000)
+
+            // Verify all essential elements are visible in portrait
+            onView(withId(R.id.editTextUrl))
+                .check(matches(isDisplayed()))
+
+            onView(withId(R.id.buttonProcess))
+                .check(matches(isDisplayed()))
+
+            onView(withId(R.id.buttonCopy))
+                .check(matches(isDisplayed()))
+
+            onView(withId(R.id.buttonShare))
+                .check(matches(isDisplayed()))
         }
-        
-        Thread.sleep(1000)
-        
-        // Verify all essential elements are visible in portrait
-        onView(withId(R.id.editTextUrl))
-            .check(matches(isDisplayed()))
-        
-        onView(withId(R.id.buttonProcess))
-            .check(matches(isDisplayed()))
-        
-        onView(withId(R.id.buttonCopy))
-            .check(matches(isDisplayed()))
-        
-        onView(withId(R.id.buttonShare))
-            .check(matches(isDisplayed()))
     }
     
     @Test
@@ -143,19 +143,16 @@ class ResponsiveDesignTest {
     @Test
     fun testSmallScreenSize() {
         // Test on smaller screen configuration
-        val instrumentation = InstrumentationRegistry.getInstrumentation()
-        val device = UiDevice.getInstance(instrumentation)
-        
-        ActivityScenario.launch(MainActivity::class.java)
-        
-        Thread.sleep(1000)
-        
-        // On small screens, verify scrolling works properly
-        // All critical UI elements should be accessible
-        onView(withId(R.id.editTextUrl))
-            .check(matches(isDisplayed()))
-        
-        onView(withId(R.id.buttonProcess))
-            .check(matches(isDisplayed()))
+        ActivityScenario.launch(MainActivity::class.java).use {
+            Thread.sleep(1000)
+
+            // On small screens, verify scrolling works properly
+            // All critical UI elements should be accessible
+            onView(withId(R.id.editTextUrl))
+                .check(matches(isDisplayed()))
+
+            onView(withId(R.id.buttonProcess))
+                .check(matches(isDisplayed()))
+        }
     }
 } 

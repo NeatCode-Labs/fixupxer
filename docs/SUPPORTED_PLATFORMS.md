@@ -6,7 +6,7 @@ FixupXer removes known tracking parameters from URLs using registered, host-boun
 
 ### Modular Design
 - **28 domain-specific cleaners + 1 universal cleaner** - each registered platform has its own cleaner
-- **Selective parameter removal** - known tracking keys are removed; unknown and functional keys are preserved, except canonical Instagram and X/Twitter permalinks described below
+- **Selective parameter removal** - known tracking keys are removed; unknown and functional keys are preserved, except canonical Instagram, X/Twitter and Reddit permalinks described below
 - **Deep-Clean Technology** - Multi-pass cleaning ensures nothing gets missed
 - **Lightning Fast** - O(1) domain lookup with intelligent caching
 - **Private Link Guard** - locally warns when e-mails, tokens, or precise coordinates remain visible in a link
@@ -38,8 +38,12 @@ handling. Browser, Share and Copy continue to use the final processed URL.
 - **Pinterest** - Removes `e_t`, `e_t_s`, `e_t_cs`, `ouuid`, and `pin_unauth`, and converts to the `pinterest.bunk.im` reader.
 - **Threads** - Removes `igshid` and `xmt`, and converts to the experimental Shoelace reader `shoelace.mint.lgbt`.
 
-Browser mode uses its own separate Reader-only selections for X/Twitter,
-Bluesky, Reddit, and Pinterest — see the Browser Mode Guide.
+Browser mode uses its own separate per-platform selections across seven platforms (all defaulting to **Clean only**):
+- **Built-in Readers:** X/Twitter, Bluesky, Reddit, and Pinterest
+- **Built-in Embeds:** X/Twitter, Bluesky, Instagram, and TikTok
+- **User-added Custom domains:** X/Twitter, Bluesky, Reddit, Pinterest, Instagram, TikTok, and Facebook
+
+See the Browser Mode Guide for full configuration details.
 
 ## Tracking Parameter Removal Platforms
 
@@ -64,7 +68,7 @@ These registered platforms support host-bound tracking parameter removal:
 - **Medium** - Removes `source` and `sk`
 
 ### E-commerce & Shopping
-- **Amazon** - Removes known Amazon tracking keys and canonicalizes recognised product links
+- **Amazon** - Removes known Amazon tracking keys and canonicalizes recognized product paths (`/dp/`, `/<slug>/dp/`, `/gp/product/`, `/gp/aw/d/`, `/exec/obidos/ASIN/`) on Amazon storefronts while preserving regional storefronts (including mobile `m.amazon.*`); non-product paths such as `/wishlist/` or `/stores/` (even containing `/dp/`) and short links (`amzn.to`) are never rewritten to `/dp/`
 - **Google Store** - Removes `hl` and `selections` on `store.google.com`
 - **eBay** (`ebay.com`, `ebay.co.uk`, `ebay.de`) - Removes `mkevt`, `mkcid`, `mkrid`, `campid`, `customid`, `toolid`, `ssspo`, `sssrc`, `ssuid`, `widget_ver`, `media`, `_trkparms`, and `_trksid`; keeps `var`, `selected`, `hash`, and `epid`
 - **AliExpress** - Removes `spm`, `srcSns`, `businessType`, `templateKey`, `aff_fcid`, `aff_fsk`, `aff_platform`, `aff_trace_key`, `terminal_id`, `afSmartRedirect`, `utparam-url`, `pdp_npi`, `afTraceInfo`, `algo_pvid`, `algo_exp_id`, `algo_expid`, `curPageLogUid`, `scm`, `scm_id`, `scm-url`, `utparam`, `aff_short_key`, `aff_request_id`, `gps-id`, `ws_ab_test`, `btsid`, and `mall_affr`; keeps `sku_id`, `currency`, `language`, and `gatewayAdapt`
@@ -130,6 +134,6 @@ The app preserves essential parameters needed for functionality:
 - Essential query parameters for proper URL functionality
 
 ### Privacy Excellence
-- Host-bound cleaners preserve unknown and functional parameters, with scoped canonical rules for Instagram post/Reel/individual Story and X/Twitter post links
+- Host-bound cleaners preserve unknown and functional parameters, with scoped canonical rules for Instagram post/Reel/individual Story, X/Twitter post, and Reddit post/comment permalink links
 - Registered platform coverage with multi-pass cleaning
 - Future-proof modular architecture

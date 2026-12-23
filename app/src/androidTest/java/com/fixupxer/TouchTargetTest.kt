@@ -46,33 +46,33 @@ class TouchTargetTest {
     
     @Test
     fun testButtonTouchTargets() {
-        ActivityScenario.launch(MainActivity::class.java)
-        
-        Thread.sleep(1000)
-        
-        // Test all buttons meet minimum touch target size
-        onView(withId(R.id.buttonProcess))
-            .check(matches(hasMinimumTouchTargetSize()))
-        
-        onView(withId(R.id.buttonCopy))
-            .check(matches(hasMinimumTouchTargetSize()))
-        
-        onView(withId(R.id.buttonShare))
-            .check(matches(hasMinimumTouchTargetSize()))
-        
-        onView(withId(R.id.buttonOpen))
-            .check(matches(hasMinimumTouchTargetSize()))
+        ActivityScenario.launch(MainActivity::class.java).use {
+            Thread.sleep(1000)
+
+            // Test all buttons meet minimum touch target size
+            onView(withId(R.id.buttonProcess))
+                .check(matches(hasMinimumTouchTargetSize()))
+
+            onView(withId(R.id.buttonCopy))
+                .check(matches(hasMinimumTouchTargetSize()))
+
+            onView(withId(R.id.buttonShare))
+                .check(matches(hasMinimumTouchTargetSize()))
+
+            onView(withId(R.id.buttonOpen))
+                .check(matches(hasMinimumTouchTargetSize()))
+        }
     }
-    
+
     @Test
     fun testClickableTextViews() {
-        ActivityScenario.launch(MainActivity::class.java)
-        
-        Thread.sleep(1000)
-        
-        // Test footer text view meets minimum touch target size
-        onView(withId(R.id.footerTextView))
-            .check(matches(hasMinimumTouchTargetSize()))
+        ActivityScenario.launch(MainActivity::class.java).use {
+            Thread.sleep(1000)
+
+            // Test footer text view meets minimum touch target size
+            onView(withId(R.id.footerTextView))
+                .check(matches(hasMinimumTouchTargetSize()))
+        }
     }
     
     /**

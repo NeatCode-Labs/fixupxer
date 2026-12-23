@@ -64,6 +64,8 @@ object SmartFooterHelper {
         normalBottomMarginPx: Int,
         parentBottomMarginPx: Int,
         systemBottomInsetPx: Int,
+        horizontalLeftInsetPx: Int = 0,
+        horizontalRightInsetPx: Int = 0,
     ): FooterLayoutDecision {
         val isSmall = availableHeightPx < minContentHeightPx ||
             availableHeightPx < SMALL_SCREEN_HEIGHT_THRESHOLD_PX
@@ -72,8 +74,8 @@ object SmartFooterHelper {
                 mode = FooterMode.NORMAL,
                 historyEdge = historyEdge,
                 historyBottomMargin = normalBottomMarginPx,
-                footerPaddingLeft = 0,
-                footerPaddingRight = 0,
+                footerPaddingLeft = horizontalLeftInsetPx,
+                footerPaddingRight = horizontalRightInsetPx,
             )
         }
 
@@ -120,9 +122,19 @@ object SmartFooterHelper {
             override fun onGlobalLayout() {
                 val parentHeight = parentLayout.height
                 val appBarHeight = rootView.findViewById<View>(R.id.appBarLayout)?.height ?: 0
-                val availableHeight = parentHeight - appBarHeight
-                val systemBottomInset = ViewCompat.getRootWindowInsets(rootView)
-                    ?.getInsets(WindowInsetsCompat.Type.systemBars())?.bottom ?: 0
+                val rootInsets = ViewCompat.getRootWindowInsets(rootView)
+                val sysBars = rootInsets?.getInsets(WindowInsetsCompat.Type.systemBars())
+                val ime = rootInsets?.getInsets(WindowInsetsCompat.Type.ime())
+                val cutout = rootInsets?.getInsets(WindowInsetsCompat.Type.displayCutout())
+                val effectiveBottomInset = maxOf(
+                    sysBars?.bottom ?: 0,
+                    cutout?.bottom ?: 0,
+                    ime?.bottom ?: 0,
+                )
+                val leftInset = maxOf(sysBars?.left ?: 0, cutout?.left ?: 0)
+                val rightInset = maxOf(sysBars?.right ?: 0, cutout?.right ?: 0)
+                val availableHeight = (parentHeight - appBarHeight - effectiveBottomInset)
+                    .coerceAtLeast(0)
                 val measuredHistoryWidth = historyAnchor.width.takeIf { it > 0 }
                     ?: historyAnchor.layoutParams.width.coerceAtLeast(0)
                 val decision = decide(
@@ -139,7 +151,9 @@ object SmartFooterHelper {
                     parentBottomMarginPx = context.resources.getDimensionPixelSize(
                         R.dimen.margin_medium,
                     ),
-                    systemBottomInsetPx = systemBottomInset,
+                    systemBottomInsetPx = effectiveBottomInset,
+                    horizontalLeftInsetPx = leftInset,
+                    horizontalRightInsetPx = rightInset,
                 )
                 applyLayout(
                     parentLayout = parentLayout,
@@ -165,6 +179,7 @@ object SmartFooterHelper {
         decision: FooterLayoutDecision,
         footerTopMarginPx: Int,
     ) {
+        val previousParent = footer.parent
         val scrollViewParams = scrollView.layoutParams as ConstraintLayout.LayoutParams
         var scrollParamsChanged = false
         when (decision.mode) {
@@ -207,6 +222,11 @@ object SmartFooterHelper {
                 decision.footerPaddingRight,
                 footer.paddingBottom,
             )
+        }
+        if (footer.parent !== previousParent) {
+            val contentRoot = parentLayout.rootView?.findViewById<View>(android.R.id.content)
+                ?: parentLayout
+            ViewCompat.requestApplyInsets(contentRoot)
         }
     }
 

@@ -98,4 +98,88 @@ class GoogleSearchCleanerTest {
         assertTrue(deCleaned.contains("q=test"))
         assertTrue(deCleaned.contains("hl=de"))
     }
-} 
+
+    @Test
+    fun `strict redirect extraction decodes once preserving plus and rejects lookalikes, bad ports, userinfo, and ambiguous targets`() {
+        // Preserves '+' and decodes only once (including %71 key)
+        val plusAndEscaped = "https://www.google.com/url?%71=https%3A%2F%2Fexample.org%2Fa%252Fb%3Fq%3Da+b%26c%3D%2523#frag"
+        assertEquals(
+            "https://example.org/a%2Fb?q=a+b&c=%23",
+            GoogleSearchCleaner.clean(plusAndEscaped),
+        )
+
+        // Lookalike hosts, wrong paths, userinfo, non-default ports, ambiguous duplicates, and invalid targets stay wrapped
+        val mustStayWrapped = listOf(
+            "https://evil.google.com/url?q=https://example.org",
+            "https://www.google.com.example.org/url?q=https://example.org",
+            "https://user:pw@google.com/url?q=https://example.org",
+            "https://www.google.com:8443/url?q=https://example.org",
+            "http://www.google.com:443/url?q=https://example.org",
+            "https://www.google.com/url/extra?q=https://example.org",
+            "https://www.google.com/urlfoo?q=https://example.org",
+            "https://www.google.com/%75rl?q=https://example.org",
+            "https://www.google.com/url#?q=https://example.org",
+            "https://www.google.com/url?q=https://one.example&q=https://two.example",
+            "https://www.google.com/url?q=https://one.example&%71=https://two.example",
+            "https://www.google.com/url?url=https://one.example&q=https://two.example",
+            "https://www.google.com/url?q=&q=https://example.org",
+            "https://www.google.com/url?q=https%3A%2F%2Fuser%3Apw%40example.org%2Fpath",
+            "https://www.google.com/url?q=https%3A%2F%2Fexample.org%3A99999%2Fpath",
+            "https://www.google.com/url?q=https%3A%2F%2Fexample.org%2F%25ZZ",
+            "https://www.google.com/url?q=https%3A%2F%2Fexample.org%FF",
+            "https://www.google.com/url?q=javascript%3Aalert%281%29",
+        )
+        mustStayWrapped.forEach { input ->
+            assertEquals("Must stay wrapped: $input", input, GoogleSearchCleaner.clean(input))
+        }
+    }
+
+    @Test
+    fun `unwraps classic Google Search url links with empty or text q, preserves emoji and pipe, cleans trailing-slash search, and rejects Unicode userinfo`() {
+        // Classic Google result redirect with empty q= and real url=
+        assertEquals(
+            "https://example.com/",
+            GoogleSearchCleaner.clean(
+                "https://www.google.com/url?sa=t&rct=j&q=&esrc=s&source=web&ved=X&url=https%3A%2F%2Fexample.com%2F&usg=Y"
+            ),
+        )
+        // Google result redirect with plain-text q= and real url=
+        assertEquals(
+            "https://example.com/article",
+            GoogleSearchCleaner.clean(
+                "https://www.google.com/url?sa=t&q=kotlin+docs&url=https%3A%2F%2Fexample.com%2Farticle&usg=Y"
+            ),
+        )
+        // Raw emoji surrogate pair and decoded pipe '|' preserved
+        assertEquals(
+            "https://example.com/😀",
+            GoogleSearchCleaner.clean("https://www.google.com/url?q=https://example.com/😀"),
+        )
+        assertEquals(
+            "https://example.com/a|b",
+            GoogleSearchCleaner.clean("https://www.google.com/url?url=https%3A%2F%2Fexample.com%2Fa%7Cb&usg=Y"),
+        )
+        // Trailing-slash Google search URL still cleans tracking params
+        assertEquals(
+            "https://www.google.com/search/?q=test",
+            GoogleSearchCleaner.clean("https://www.google.com/search/?q=test&ved=abc&ei=xyz"),
+        )
+        // Conflicting/unsafe signed wrappers stay completely untouched (signature usg= preserved)
+        val signedConflict = "https://www.google.com/url?url=https://a.example&q=https://b.example&usg=Y&ved=X"
+        assertEquals(signedConflict, GoogleSearchCleaner.clean(signedConflict))
+        val unsafeQWithUrl = "https://www.google.com/url?q=javascript%3Aalert(1)&url=https%3A%2F%2Fexample.com%2F&usg=Y"
+        assertEquals(unsafeQWithUrl, GoogleSearchCleaner.clean(unsafeQWithUrl))
+        // Unicode host with userinfo must NOT unwrap
+        val unicodeUserInfo = "https://www.google.com/url?url=https%3A%2F%2Fuser%3Apw%40b%C3%BCcher.example%2Fp&usg=Y"
+        assertEquals(unicodeUserInfo, GoogleSearchCleaner.clean(unicodeUserInfo))
+        // Lone surrogate stays wrapped
+        val loneSurrogate = "https://www.google.com/url?q=https://example.com/\uD83D&usg=Y"
+        assertEquals(loneSurrogate, GoogleSearchCleaner.clean(loneSurrogate))
+        // Non-breaking space (%C2%A0) in decoded target stays wrapped so InputValidator cannot later reject it
+        val nbspTarget = "https://www.google.com/url?q=https%3A%2F%2Fexample.com%2Fa%C2%A0b&usg=Y"
+        assertEquals(nbspTarget, GoogleSearchCleaner.clean(nbspTarget))
+        // Non-ASCII fullwidth hex escape (%４１) stays wrapped
+        val fullwidthHex = "https://www.google.com/url?q=https%3A%2F%2Fexample.com%2F%\uFF14\uFF11&usg=Y"
+        assertEquals(fullwidthHex, GoogleSearchCleaner.clean(fullwidthHex))
+    }
+}

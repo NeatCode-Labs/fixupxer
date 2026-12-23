@@ -163,4 +163,98 @@ class ProxyRosterTest {
         val active = InstagramProxyStore.activeProxies()
         assertTrue(active.contains(Constants.KITTYGRAM_DOMAIN))
     }
+
+    @Test
+    fun `replaceAll updates all platforms atomically with a single revision increment`() {
+        ProxyRoster.setCustomProxies(ProxyPlatform.REDDIT, listOf("old.example.org"))
+        val revBefore = ProxyRoster.revision
+
+        ProxyRoster.replaceAll(
+            customProxies = mapOf(
+                ProxyPlatform.INSTAGRAM to listOf("igcustom.example.org"),
+                ProxyPlatform.TIKTOK to listOf(customTikTok),
+            ),
+            disabledBuiltIns = mapOf(
+                ProxyPlatform.INSTAGRAM to setOf("ig_toinstagram"),
+                ProxyPlatform.X to setOf("x_xcancel"),
+            ),
+        )
+
+        assertEquals(revBefore + 1L, ProxyRoster.revision)
+        assertTrue(ProxyRoster.getCustomProxies(ProxyPlatform.REDDIT).isEmpty())
+        assertEquals(listOf("igcustom.example.org"), InstagramProxyStore.getCustomProxies())
+        assertEquals(listOf(customTikTok), TikTokProxyStore.getCustomProxies())
+        assertEquals(setOf("ig_toinstagram"), ProxyRoster.getDisabledBuiltIns(ProxyPlatform.INSTAGRAM))
+        assertEquals(setOf("x_xcancel"), ProxyRoster.getDisabledBuiltIns(ProxyPlatform.X))
+
+        val snap = ProxyRoster.snapshot()
+        assertEquals(ProxyRoster.revision, snap.revision)
+        assertTrue(snap.activeTargets.getValue(ProxyPlatform.INSTAGRAM).any { it.domain == "igcustom.example.org" })
+        assertFalse(snap.activeTargets.getValue(ProxyPlatform.INSTAGRAM).any { it.id == "ig_toinstagram" })
+        assertTrue(snap.knownDomains.getValue(ProxyPlatform.TIKTOK).contains(customTikTok))
+    }
+
+    @Test
+    fun `replaceAll invalidates prior BrowserFrontendSnapshot revision`() {
+        val before = com.fixupxer.processing.BrowserFrontendSnapshot(
+            preferences = mapOf(
+                ProxyPlatform.X to com.fixupxer.processing.BrowserFrontendPreference(
+                    com.fixupxer.processing.BrowserConversionMode.READER,
+                    "x_xcancel",
+                ),
+            ),
+        )
+
+        ProxyRoster.replaceAll(
+            customProxies = mapOf(ProxyPlatform.X to listOf(customX)),
+            disabledBuiltIns = emptyMap(),
+        )
+
+        val result = before.convert("https://x.com/user/status/123")
+        assertEquals(com.fixupxer.processing.PipelineStatus.STALE_CONFIGURATION, result.status)
+    }
+
+    @Test
+    fun `returned custom proxy lists and disabled built-in sets are truly unmodifiable`() {
+        val twoCustoms = listOf("first.example.org", "second.example.org")
+        val twoDisabled = setOf("ig_toinstagram", "ig_adamlikes")
+
+        ProxyRoster.setCustomProxies(ProxyPlatform.X, twoCustoms)
+        ProxyRoster.setDisabledBuiltIns(ProxyPlatform.INSTAGRAM, twoDisabled)
+        val snapBefore = ProxyRoster.snapshot()
+
+        org.junit.Assert.assertThrows(UnsupportedOperationException::class.java) {
+            @Suppress("UNCHECKED_CAST")
+            (ProxyRoster.getCustomProxies(ProxyPlatform.X) as MutableList<String>).clear()
+        }
+        org.junit.Assert.assertThrows(UnsupportedOperationException::class.java) {
+            @Suppress("UNCHECKED_CAST")
+            (ProxyRoster.getDisabledBuiltIns(ProxyPlatform.INSTAGRAM) as MutableSet<String>).clear()
+        }
+        org.junit.Assert.assertThrows(UnsupportedOperationException::class.java) {
+            @Suppress("UNCHECKED_CAST")
+            (snapBefore.activeTargets.getValue(ProxyPlatform.X) as MutableList<Any>).clear()
+        }
+        assertEquals(snapBefore, ProxyRoster.snapshot())
+        assertEquals(twoCustoms, ProxyRoster.getCustomProxies(ProxyPlatform.X))
+        assertEquals(twoDisabled, ProxyRoster.getDisabledBuiltIns(ProxyPlatform.INSTAGRAM))
+
+        // Verify the same unmodifiability invariant after replaceAll()
+        ProxyRoster.replaceAll(
+            customProxies = mapOf(ProxyPlatform.X to listOf("third.example.org", "fourth.example.org")),
+            disabledBuiltIns = mapOf(ProxyPlatform.INSTAGRAM to setOf("ig_toinstagram", "ig_instagram7")),
+        )
+        val snapAfterReplace = ProxyRoster.snapshot()
+        org.junit.Assert.assertThrows(UnsupportedOperationException::class.java) {
+            @Suppress("UNCHECKED_CAST")
+            (ProxyRoster.getCustomProxies(ProxyPlatform.X) as MutableList<String>).add("mutated.example.org")
+        }
+        org.junit.Assert.assertThrows(UnsupportedOperationException::class.java) {
+            @Suppress("UNCHECKED_CAST")
+            (ProxyRoster.getDisabledBuiltIns(ProxyPlatform.INSTAGRAM) as MutableSet<String>).remove("ig_toinstagram")
+        }
+        assertEquals(snapAfterReplace, ProxyRoster.snapshot())
+        assertEquals(listOf("third.example.org", "fourth.example.org"), ProxyRoster.getCustomProxies(ProxyPlatform.X))
+        assertEquals(setOf("ig_toinstagram", "ig_instagram7"), ProxyRoster.getDisabledBuiltIns(ProxyPlatform.INSTAGRAM))
+    }
 }

@@ -20,6 +20,7 @@
 
 package com.fixupxer
 
+import android.content.Context
 import android.os.SystemClock
 import android.view.View
 import android.widget.TextView
@@ -35,6 +36,7 @@ import androidx.test.platform.app.InstrumentationRegistry
 import com.fixupxer.MainActivity
 import org.hamcrest.CoreMatchers.not
 import org.hamcrest.Matcher
+import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
 import kotlin.system.measureTimeMillis
@@ -47,129 +49,143 @@ class OfflinePerformanceTest {
     @Test
     fun testOfflineFunctionality() {
         // FixupXer works completely offline - no internet required
-        ActivityScenario.launch(MainActivity::class.java)
-        
-        Thread.sleep(1000)
-        
-        // Test URL processing works without internet
-        onView(withId(R.id.editTextUrl))
-            .perform(replaceText("https://www.instagram.com/p/test123/?utm_source=ig_web"))
-        
-        onView(withId(R.id.buttonProcess))
-            .perform(click())
-        
-        Thread.sleep(500)
-        
-        // Verify URL was processed
-        onView(withId(R.id.textViewProcessedUrl))
-            .check(matches(isDisplayed()))
-            .check(matches(not(withText(""))))
+        ActivityScenario.launch(MainActivity::class.java).use {
+            Thread.sleep(1000)
+
+            // Test URL processing works without internet
+            onView(withId(R.id.editTextUrl))
+                .perform(replaceText("https://www.instagram.com/p/test123/?utm_source=ig_web"))
+
+            onView(withId(R.id.buttonProcess))
+                .perform(click())
+
+            Thread.sleep(500)
+
+            // Verify URL was processed
+            onView(withId(R.id.textViewProcessedUrl))
+                .check(matches(isDisplayed()))
+                .check(matches(not(withText(""))))
+        }
     }
-    
+
     @Test
     fun testAppStartupTime() {
-        // Measure app startup time
-        val startupTime = measureTimeMillis {
-            ActivityScenario.launch(MainActivity::class.java)
-            Thread.sleep(500) // Wait for activity to fully load
+        // Measure activity launch time without including scenario teardown
+        var scenario: ActivityScenario<MainActivity>? = null
+        val startupTime = try {
+            measureTimeMillis {
+                scenario = ActivityScenario.launch(MainActivity::class.java)
+            }
+        } finally {
+            scenario?.close()
         }
-        
-        // App should start in under 3 seconds
-        assert(startupTime < 3000) { "App startup took too long: ${startupTime}ms" }
+
+        // App should start quickly even on a loaded emulator
+        assertTrue("App startup took too long: ${startupTime}ms", startupTime < 5000)
     }
-    
+
     @Test
     fun testUrlProcessingPerformance() {
-        ActivityScenario.launch(MainActivity::class.java)
-        
-        Thread.sleep(1000)
+        ActivityScenario.launch(MainActivity::class.java).use {
+            Thread.sleep(1000)
 
-        // Text entry is setup, not URL processing. Keeping it outside the timed
-        // section avoids measuring variable Espresso keyboard/view overhead.
-        onView(withId(R.id.editTextUrl))
-            .perform(replaceText("https://www.facebook.com/share.php?u=https://example.com&utm_source=fb&utm_medium=social&utm_campaign=share&fbclid=123456789"))
-        InstrumentationRegistry.getInstrumentation().waitForIdleSync()
+            // Text entry is setup, not URL processing. Keeping it outside the timed
+            // section avoids measuring variable Espresso keyboard/view overhead.
+            onView(withId(R.id.editTextUrl))
+                .perform(replaceText("https://www.facebook.com/share.php?u=https://example.com&utm_source=fb&utm_medium=social&utm_campaign=share&fbclid=123456789"))
+            InstrumentationRegistry.getInstrumentation().waitForIdleSync()
 
-        val processingDispatchTime = measureTimeMillis {
-            onView(withId(R.id.buttonProcess))
-                .perform(click())
+            val processingDispatchTime = measureTimeMillis {
+                onView(withId(R.id.buttonProcess))
+                    .perform(click())
+            }
+
+            // Espresso UI dispatch should remain responsive. Direct pipeline latency
+            // is covered separately by CustomRulesPerformanceTest.
+            assertTrue(
+                "URL processing dispatch took too long: ${processingDispatchTime}ms",
+                processingDispatchTime < 2000,
+            )
+            onView(withId(R.id.textViewProcessedUrl))
+                .perform(waitForProcessedResult(3000))
         }
-
-        // Espresso UI dispatch should remain responsive. Direct pipeline latency
-        // is covered separately by CustomRulesPerformanceTest.
-        assert(processingDispatchTime < 2000) {
-            "URL processing dispatch took too long: ${processingDispatchTime}ms"
-        }
-        onView(withId(R.id.textViewProcessedUrl))
-            .perform(waitForProcessedResult(3000))
     }
-    
+
     @Test
     fun testMemoryUsage() {
-        ActivityScenario.launch(MainActivity::class.java)
-        
-        Thread.sleep(1000)
-        
-        val runtime = Runtime.getRuntime()
-        val beforeMemory = runtime.totalMemory() - runtime.freeMemory()
-        
-        // Process multiple URLs
-        repeat(10) { index ->
-            onView(withId(R.id.editTextUrl))
-                .perform(replaceText("https://x.com/user/status/$index?s=20&t=tracking"))
-            
-            onView(withId(R.id.buttonProcess))
-                .perform(click())
-            
-            Thread.sleep(100)
+        ActivityScenario.launch(MainActivity::class.java).use {
+            Thread.sleep(1000)
+
+            val runtime = Runtime.getRuntime()
+            val beforeMemory = runtime.totalMemory() - runtime.freeMemory()
+
+            // Process multiple URLs
+            repeat(10) { index ->
+                onView(withId(R.id.editTextUrl))
+                    .perform(replaceText("https://x.com/user/status/$index?s=20&t=tracking"))
+
+                onView(withId(R.id.buttonProcess))
+                    .perform(click())
+
+                Thread.sleep(100)
+            }
+
+            val afterMemory = runtime.totalMemory() - runtime.freeMemory()
+            val memoryIncrease = afterMemory - beforeMemory
+
+            // Memory increase should be reasonable (less than 10MB)
+            val memoryIncreaseMB = memoryIncrease / (1024 * 1024)
+            assertTrue("Memory usage increased too much: ${memoryIncreaseMB}MB", memoryIncreaseMB < 10)
         }
-        
-        val afterMemory = runtime.totalMemory() - runtime.freeMemory()
-        val memoryIncrease = afterMemory - beforeMemory
-        
-        // Memory increase should be reasonable (less than 10MB)
-        val memoryIncreaseMB = memoryIncrease / (1024 * 1024)
-        assert(memoryIncreaseMB < 10) { "Memory usage increased too much: ${memoryIncreaseMB}MB" }
     }
-    
+
     @Test
     fun testHistoryPerformance() {
         val context = InstrumentationRegistry.getInstrumentation().targetContext
-        val prefs = androidx.preference.PreferenceManager.getDefaultSharedPreferences(context)
-        
+        val prefs = context.getSharedPreferences("FixupXerPrefs", Context.MODE_PRIVATE)
+        val hadHistoryPref = prefs.contains("history_enabled")
+        val previousHistoryPref = prefs.getBoolean("history_enabled", true)
+
         // Ensure history is enabled
         prefs.edit().putBoolean("history_enabled", true).commit()
-        
-        ActivityScenario.launch(MainActivity::class.java)
-        
-        Thread.sleep(1000)
-        
-        // Add multiple history entries
-        repeat(5) { index ->
-            onView(withId(R.id.editTextUrl))
-                .perform(replaceText("https://instagram.com/p/test$index/"))
-            
-            onView(withId(R.id.buttonProcess))
-                .perform(click())
-            
-            Thread.sleep(200)
+
+        try {
+            ActivityScenario.launch(MainActivity::class.java).use {
+                Thread.sleep(1000)
+
+                // Add multiple history entries
+                repeat(5) { index ->
+                    onView(withId(R.id.editTextUrl))
+                        .perform(replaceText("https://instagram.com/p/test$index/"))
+
+                    onView(withId(R.id.buttonProcess))
+                        .perform(click())
+
+                    Thread.sleep(200)
+                }
+
+                // Let setup writes settle before timing only the dialog-opening path.
+                InstrumentationRegistry.getInstrumentation().waitForIdleSync()
+                Thread.sleep(500)
+
+                // Measure history dialog opening time
+                val historyOpenTime = measureTimeMillis {
+                    onView(withId(R.id.buttonHistory))
+                        .perform(click())
+
+                    onView(withId(R.id.switchHistoryEnabled))
+                        .check(matches(isDisplayed()))
+                }
+
+                // History should open quickly, allowing for loaded-emulator UI variance.
+                assertTrue("History dialog took too long to open: ${historyOpenTime}ms", historyOpenTime < 3000)
+            }
+        } finally {
+            prefs.edit().apply {
+                if (hadHistoryPref) putBoolean("history_enabled", previousHistoryPref)
+                else remove("history_enabled")
+            }.commit()
         }
-
-        // Let setup writes settle before timing only the dialog-opening path.
-        InstrumentationRegistry.getInstrumentation().waitForIdleSync()
-        Thread.sleep(500)
-
-        // Measure history dialog opening time
-        val historyOpenTime = measureTimeMillis {
-            onView(withId(R.id.buttonHistory))
-                .perform(click())
-
-            onView(withId(R.id.switchHistoryEnabled))
-                .check(matches(isDisplayed()))
-        }
-        
-        // History should open quickly, allowing for loaded-emulator UI variance.
-        assert(historyOpenTime < 3000) { "History dialog took too long to open: ${historyOpenTime}ms" }
     }
 
     private fun waitForProcessedResult(timeoutMillis: Long): ViewAction {

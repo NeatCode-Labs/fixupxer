@@ -11,10 +11,13 @@
 
 package com.fixupxer.ui
 
+import android.content.Context
 import android.content.Intent
 import android.os.Bundle
 import android.view.MenuItem
 import android.widget.ArrayAdapter
+import android.widget.Filter
+import android.widget.Toast
 import androidx.activity.OnBackPressedCallback
 import androidx.activity.viewModels
 import androidx.core.view.isVisible
@@ -22,48 +25,59 @@ import androidx.core.widget.doAfterTextChanged
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.repeatOnLifecycle
-import com.fixupxer.ui.helpers.HelpLinkHelper
-import com.fixupxer.utils.HelpTopic
 import com.fixupxer.R
 import com.fixupxer.databinding.ActivityRuleEditorBinding
 import com.fixupxer.databinding.DialogRuleTestVectorBinding
 import com.fixupxer.databinding.ItemRuleTestVectorBinding
+import com.fixupxer.presentation.rules.RuleEditorDraft
+import com.fixupxer.presentation.rules.RuleEditorLoadState
+import com.fixupxer.presentation.rules.RuleEditorSaveState
 import com.fixupxer.presentation.rules.RuleEditorViewModel
+import com.fixupxer.presentation.rules.RuleStillLoadingException
 import com.fixupxer.processing.ProcessingProfile
+import com.fixupxer.rules.CustomRuleStorageLimitException
 import com.fixupxer.rules.CustomUrlRule
-import com.fixupxer.rules.HostMatchMode
-import com.fixupxer.rules.HostScopeEntry
 import com.fixupxer.rules.RedirectDecodeMode
-import com.fixupxer.rules.ReplaceMode
-import com.fixupxer.rules.RuleAction
-import com.fixupxer.rules.RuleActivationBlockedException
 import com.fixupxer.rules.RuleExampleInferenceRejectionReason
 import com.fixupxer.rules.RuleExampleInferenceResult
 import com.fixupxer.rules.RulePhase
+import com.fixupxer.rules.RuleRedirectCodec
 import com.fixupxer.rules.RuleScope
 import com.fixupxer.rules.RuleTestVector
+import com.fixupxer.rules.RuleTraceStatus
 import com.fixupxer.rules.RuleVectorRunResult
+import com.fixupxer.ui.helpers.HelpLinkHelper
 import com.fixupxer.utils.Constants
+import com.fixupxer.utils.HelpTopic
 import com.fixupxer.utils.InputValidator
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import com.google.android.material.snackbar.Snackbar
 import com.google.android.material.textfield.MaterialAutoCompleteTextView
 import dagger.hilt.android.AndroidEntryPoint
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 
 @AndroidEntryPoint
 class RuleEditorActivity : BaseActivity() {
     companion object {
         const val EXTRA_RULE_ID = "ruleId"
-        private const val STATE_VECTOR_INPUTS = "state_vector_inputs"
-        private const val STATE_VECTOR_EXPECTED = "state_vector_expected"
-        private const val STATE_TEACH_EXPANDED = "state_teach_expanded"
     }
 
     private lateinit var binding: ActivityRuleEditorBinding
     private val viewModel: RuleEditorViewModel by viewModels()
     private var original: CustomUrlRule? = null
     private var saved = false
+    private var vectorRunGeneration = 0L
+    private var inferGeneration = 0L
+    // Stay suppressed through onCreate/onStart/onRestoreInstanceState until onPostCreate
+    // (or LoadedExisting hydration) applies the authoritative draft from ViewModel/SavedStateHandle.
+    private var suppressDraftSync = true
+    private var postCreateCompleted = false
+    private var formInputsEnabled = false
+    private var hydratedInitialRule = false
+    private var preservedIncludeRegexIgnoreCase: Boolean? = null
+    private var originalExcludeScopesJson: String? = null
+    private var originalActionJson: String? = null
     private lateinit var phaseLabels: List<String>
     private lateinit var scopeLabels: List<String>
     private lateinit var actionLabels: List<String>
@@ -71,10 +85,9 @@ class RuleEditorActivity : BaseActivity() {
     private lateinit var profileLabels: List<String>
     private val testVectors = mutableListOf<RuleTestVector>()
     private var vectorRunResult: RuleVectorRunResult? = null
-    private var vectorsRestoredFromState = false
 
     private val isCreatingRule: Boolean
-        get() = intent.getStringExtra(EXTRA_RULE_ID) == null
+        get() = !viewModel.isEditingExisting
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -93,39 +106,59 @@ class RuleEditorActivity : BaseActivity() {
         HelpLinkHelper.bind(binding.customRulesHelp.root, this, R.string.custom_rules_guide, HelpTopic.CUSTOM_RULES)
         HelpLinkHelper.bind(binding.testLabHelp.root, this, R.string.help_test_lab, HelpTopic.TEST_LAB)
         HelpLinkHelper.bind(binding.teachExampleHelp.root, this, R.string.help_teach_example, HelpTopic.TEACH_FROM_EXAMPLE)
-        restoreVectors(savedInstanceState)
         setupSpinners()
+        setupChangeListeners()
         setupActions()
         binding.cardTeachExample.isVisible = isCreatingRule
-        binding.teachExampleFields.isVisible =
-            savedInstanceState?.getBoolean(STATE_TEACH_EXPANDED) ?: false
-        renderVectors()
+        // Disable Save (and form editing when no restored user draft exists) until Room loads.
+        updateControlAvailability()
         observeRule()
         onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
             override fun handleOnBackPressed() = confirmDiscard()
         })
     }
 
-    override fun onSaveInstanceState(outState: Bundle) {
-        super.onSaveInstanceState(outState)
-        outState.putStringArrayList(
-            STATE_VECTOR_INPUTS,
-            ArrayList(testVectors.map { it.input })
-        )
-        outState.putStringArrayList(
-            STATE_VECTOR_EXPECTED,
-            ArrayList(testVectors.map { it.expected })
-        )
-        outState.putBoolean(STATE_TEACH_EXPANDED, binding.teachExampleFields.isVisible)
+    override fun onPostCreate(savedInstanceState: Bundle?) {
+        super.onPostCreate(savedInstanceState)
+        postCreateCompleted = true
+        // Re-apply non-filtering dropdown adapters and ViewModel/SavedStateHandle draft
+        // AFTER Android's view hierarchy state restoration so rotated/process-death state
+        // never gets clobbered or leaves AutoCompleteTextView filtered to a single option.
+        rebindNonFilteringAdapters()
+        val loadState = viewModel.loadState.value
+        val shouldApplyDraft =
+            !viewModel.isEditingExisting ||
+                viewModel.hasRestoredOrUserDraft ||
+                loadState is RuleEditorLoadState.LoadedExisting
+        if (shouldApplyDraft) {
+            applyDraftToViews(viewModel.currentDraft())
+            if (loadState is RuleEditorLoadState.LoadedExisting && !viewModel.hasRestoredOrUserDraft) {
+                hydratedInitialRule = true
+            }
+        } else {
+            // Existing rule is still loading from Room and no user draft exists yet:
+            // keep draft sync suppressed until LoadedExisting hydrates the form.
+            suppressDraftSync = true
+            updateConditionalFields()
+            renderVectors()
+        }
+        updateControlAvailability()
     }
 
-    private fun restoreVectors(savedInstanceState: Bundle?) {
-        val inputs = savedInstanceState?.getStringArrayList(STATE_VECTOR_INPUTS) ?: return
-        val expected = savedInstanceState.getStringArrayList(STATE_VECTOR_EXPECTED) ?: return
-        if (inputs.size != expected.size) return
-        testVectors.clear()
-        inputs.zip(expected).mapTo(testVectors) { (input, exp) -> RuleTestVector(input, exp) }
-        vectorsRestoredFromState = true
+    override fun onSaveInstanceState(outState: Bundle) {
+        val shouldPersistDraft =
+            !suppressDraftSync &&
+                !viewModel.isSaveInProgress &&
+                (!viewModel.isEditingExisting ||
+                    viewModel.hasRestoredOrUserDraft ||
+                    viewModel.loadState.value is RuleEditorLoadState.LoadedExisting)
+        if (shouldPersistDraft && ::binding.isInitialized) {
+            viewModel.updateDraft(
+                updated = captureDraftFromViews(),
+                markUserEdited = viewModel.hasRestoredOrUserDraft
+            )
+        }
+        super.onSaveInstanceState(outState)
     }
 
     override fun onOptionsItemSelected(item: MenuItem): Boolean {
@@ -157,21 +190,67 @@ class RuleEditorActivity : BaseActivity() {
             R.string.custom_rule_action_redirect,
             R.string.custom_rule_action_template
         )
-        decodeModeLabels = RedirectDecodeMode.entries.map { it.name.replace('_', ' ') }
-        profileLabels = ProcessingProfile.entries.map { it.name }
+        decodeModeLabels = RedirectDecodeMode.entries.map { mode ->
+            getString(
+                when (mode) {
+                    RedirectDecodeMode.NONE -> R.string.custom_rule_decode_none
+                    RedirectDecodeMode.PERCENT_ONCE -> R.string.custom_rule_decode_percent_once
+                    RedirectDecodeMode.FORM_ONCE -> R.string.custom_rule_decode_form_once
+                    RedirectDecodeMode.BASE64URL -> R.string.custom_rule_decode_base64url
+                }
+            )
+        }
+        profileLabels = ProcessingProfile.entries.map { profile ->
+            getString(
+                when (profile) {
+                    ProcessingProfile.MAIN -> R.string.custom_rule_context_main
+                    ProcessingProfile.SHARE -> R.string.custom_rule_context_share
+                    ProcessingProfile.BROWSER -> R.string.custom_rule_context_browser
+                }
+            )
+        }
 
-        setupDropdown(binding.spinnerPhase, phaseLabels, onSelected = ::invalidateVectorResults)
+        setupDropdown(binding.spinnerPhase, phaseLabels) {
+            if (!suppressDraftSync) {
+                invalidateVectorResults()
+                syncDraftToViewModel()
+            }
+        }
         setupDropdown(binding.spinnerScope, scopeLabels) {
-            updateConditionalFields()
-            invalidateVectorResults()
+            if (!suppressDraftSync) {
+                updateConditionalFields()
+                invalidateVectorResults()
+                syncDraftToViewModel()
+            }
         }
         setupDropdown(binding.spinnerAction, actionLabels) {
-            updateConditionalFields()
-            invalidateVectorResults()
+            if (!suppressDraftSync) {
+                updateConditionalFields()
+                invalidateVectorResults()
+                syncDraftToViewModel()
+            }
         }
-        setupDropdown(binding.spinnerDecodeMode, decodeModeLabels, onSelected = ::invalidateVectorResults)
+        setupDropdown(binding.spinnerDecodeMode, decodeModeLabels) {
+            if (!suppressDraftSync) {
+                invalidateVectorResults()
+                syncDraftToViewModel()
+            }
+        }
         setupDropdown(binding.spinnerTestProfile, profileLabels)
         updateConditionalFields()
+    }
+
+    private fun rebindNonFilteringAdapters() {
+        binding.spinnerPhase.setAdapter(NoFilterArrayAdapter(this, phaseLabels))
+        binding.spinnerScope.setAdapter(NoFilterArrayAdapter(this, scopeLabels))
+        binding.spinnerAction.setAdapter(NoFilterArrayAdapter(this, actionLabels))
+        binding.spinnerDecodeMode.setAdapter(NoFilterArrayAdapter(this, decodeModeLabels))
+        binding.spinnerTestProfile.setAdapter(NoFilterArrayAdapter(this, profileLabels))
+    }
+
+    private fun setupChangeListeners() {
+        binding.editName.doAfterTextChanged { syncDraftToViewModel() }
+        binding.switchEnabled.setOnCheckedChangeListener { _, _ -> syncDraftToViewModel() }
 
         // Rule-definition edits make a previous Run-all verdict stale.
         listOf(
@@ -179,69 +258,221 @@ class RuleEditorActivity : BaseActivity() {
             binding.editExcludes,
             binding.editActionValue,
             binding.editReplacement
-        ).forEach { field -> field.doAfterTextChanged { invalidateVectorResults() } }
+        ).forEach { field ->
+            field.doAfterTextChanged {
+                if (!suppressDraftSync) {
+                    invalidateVectorResults()
+                    syncDraftToViewModel()
+                }
+            }
+        }
+        binding.checkIgnoreCase.setOnCheckedChangeListener { _, _ ->
+            if (!suppressDraftSync) {
+                // Explicit user toggle overrides imported include-regex ignoreCase preservation.
+                preservedIncludeRegexIgnoreCase = null
+                invalidateVectorResults()
+                syncDraftToViewModel()
+            }
+        }
         listOf(
             binding.checkMain,
             binding.checkShare,
             binding.checkBrowser,
-            binding.checkIgnoreCase,
             binding.checkReplaceAll,
             binding.checkStop
-        ).forEach { box -> box.setOnCheckedChangeListener { _, _ -> invalidateVectorResults() } }
+        ).forEach { box ->
+            box.setOnCheckedChangeListener { _, _ ->
+                if (!suppressDraftSync) {
+                    invalidateVectorResults()
+                    syncDraftToViewModel()
+                }
+            }
+        }
+    }
+
+    private fun syncDraftToViewModel(markUserEdited: Boolean = true) {
+        if (suppressDraftSync) return
+        viewModel.updateDraft(captureDraftFromViews(), markUserEdited = markUserEdited)
+    }
+
+    private fun captureDraftFromViews(): RuleEditorDraft = RuleEditorDraft(
+        name = binding.editName.text?.toString().orEmpty(),
+        enabled = binding.switchEnabled.isChecked,
+        phaseIndex = selectedIndex(binding.spinnerPhase, phaseLabels),
+        mainChecked = binding.checkMain.isChecked,
+        shareChecked = binding.checkShare.isChecked,
+        browserChecked = binding.checkBrowser.isChecked,
+        scopeIndex = selectedIndex(binding.spinnerScope, scopeLabels),
+        scopeValue = binding.editScopeValue.text?.toString().orEmpty(),
+        excludesText = binding.editExcludes.text?.toString().orEmpty(),
+        actionIndex = selectedIndex(binding.spinnerAction, actionLabels),
+        actionValue = binding.editActionValue.text?.toString().orEmpty(),
+        replacement = binding.editReplacement.text?.toString().orEmpty(),
+        decodeModeIndex = selectedIndex(binding.spinnerDecodeMode, decodeModeLabels),
+        ignoreCase = binding.checkIgnoreCase.isChecked,
+        replaceAll = binding.checkReplaceAll.isChecked,
+        stopAfterMatch = binding.checkStop.isChecked,
+        testVectors = testVectors.toList(),
+        teachExpanded = binding.teachExampleFields.isVisible,
+        preservedIncludeRegexIgnoreCase = preservedIncludeRegexIgnoreCase,
+        originalExcludeScopesJson = originalExcludeScopesJson,
+        originalActionJson = originalActionJson,
+    )
+
+    private fun applyDraftToViews(draft: RuleEditorDraft) {
+        val unlockAfterApply = postCreateCompleted
+        suppressDraftSync = true
+        try {
+            preservedIncludeRegexIgnoreCase = draft.preservedIncludeRegexIgnoreCase
+            originalExcludeScopesJson = draft.originalExcludeScopesJson
+            originalActionJson = draft.originalActionJson
+
+            binding.editName.setText(draft.name)
+            binding.switchEnabled.isChecked = draft.enabled
+            setDropdownSelection(binding.spinnerPhase, phaseLabels, draft.phaseIndex)
+            binding.checkMain.isChecked = draft.mainChecked
+            binding.checkShare.isChecked = draft.shareChecked
+            binding.checkBrowser.isChecked = draft.browserChecked
+            setDropdownSelection(binding.spinnerScope, scopeLabels, draft.scopeIndex)
+            binding.editScopeValue.setText(draft.scopeValue)
+            binding.editExcludes.setText(draft.excludesText)
+            setDropdownSelection(binding.spinnerAction, actionLabels, draft.actionIndex)
+            binding.editActionValue.setText(draft.actionValue)
+            binding.editReplacement.setText(draft.replacement)
+            setDropdownSelection(binding.spinnerDecodeMode, decodeModeLabels, draft.decodeModeIndex)
+            binding.checkIgnoreCase.isChecked = draft.ignoreCase
+            binding.checkReplaceAll.isChecked = draft.replaceAll
+            binding.checkStop.isChecked = draft.stopAfterMatch
+            binding.teachExampleFields.isVisible = isCreatingRule && draft.teachExpanded
+
+            testVectors.clear()
+            testVectors.addAll(draft.testVectors)
+        } finally {
+            suppressDraftSync = !unlockAfterApply
+        }
+        updateConditionalFields()
+        renderVectors()
+    }
+
+    private fun updateControlAvailability() {
+        val saving = viewModel.saveState.value is RuleEditorSaveState.Saving
+        val loadState = viewModel.loadState.value
+        val canSave = !saved && !saving &&
+            (loadState is RuleEditorLoadState.CreatingNew || loadState is RuleEditorLoadState.LoadedExisting)
+        val canEdit = !saved && !saving &&
+            (loadState is RuleEditorLoadState.CreatingNew ||
+                loadState is RuleEditorLoadState.LoadedExisting ||
+                (loadState is RuleEditorLoadState.LoadingExisting && viewModel.hasRestoredOrUserDraft))
+        setFormInputsEnabled(canEdit)
+        binding.buttonSave.isEnabled = canSave
+    }
+
+    private fun setFormInputsEnabled(enabled: Boolean) {
+        formInputsEnabled = enabled
+        binding.editName.isEnabled = enabled
+        binding.switchEnabled.isEnabled = enabled
+        binding.spinnerPhase.isEnabled = enabled
+        binding.checkMain.isEnabled = enabled
+        binding.checkShare.isEnabled = enabled
+        binding.checkBrowser.isEnabled = enabled
+        binding.spinnerScope.isEnabled = enabled
+        binding.editScopeValue.isEnabled = enabled
+        binding.editExcludes.isEnabled = enabled
+        binding.spinnerAction.isEnabled = enabled
+        binding.editActionValue.isEnabled = enabled
+        binding.editReplacement.isEnabled = enabled
+        binding.spinnerDecodeMode.isEnabled = enabled
+        binding.checkIgnoreCase.isEnabled = enabled
+        binding.checkReplaceAll.isEnabled = enabled
+        binding.checkStop.isEnabled = enabled
+        binding.buttonTeachToggle.isEnabled = enabled
+        binding.buttonInferExample.isEnabled = enabled
+        binding.editExampleBefore.isEnabled = enabled
+        binding.editExampleDesired.isEnabled = enabled
+        binding.editTestUrl.isEnabled = enabled
+        binding.spinnerTestProfile.isEnabled = enabled
+        binding.buttonDelete.isEnabled = enabled
+        binding.buttonDuplicate.isEnabled = enabled
+        binding.buttonAddTestVector.isEnabled = enabled && testVectors.size < Constants.MAX_TEST_VECTORS_PER_RULE
+        binding.buttonRunAllTestVectors.isEnabled = enabled && testVectors.isNotEmpty()
+        binding.buttonRunTest.isEnabled = enabled
+        for (i in 0 until binding.vectorList.childCount) {
+            binding.vectorList.getChildAt(i)
+                .findViewById<android.view.View>(R.id.buttonDeleteTestVector)
+                ?.isEnabled = enabled
+        }
     }
 
     private fun invalidateVectorResults() {
+        vectorRunGeneration++
+        viewModel.bumpDraftRevision()
         if (vectorRunResult != null) {
             vectorRunResult = null
             renderVectors()
         }
     }
 
+    private suspend inline fun <T> runSuspendCatching(block: () -> T): Result<T> = try {
+        Result.success(block())
+    } catch (e: CancellationException) {
+        throw e
+    } catch (t: Throwable) {
+        Result.failure(t)
+    }
+
     private fun setupActions() {
         binding.buttonTeachToggle.setOnClickListener {
+            if (!formInputsEnabled || viewModel.isSaveInProgress) return@setOnClickListener
             binding.teachExampleFields.isVisible = !binding.teachExampleFields.isVisible
+            syncDraftToViewModel(markUserEdited = viewModel.hasRestoredOrUserDraft)
         }
         binding.buttonInferExample.setOnClickListener {
+            if (!formInputsEnabled || viewModel.isSaveInProgress) return@setOnClickListener
             inferRuleFromExample()
         }
         binding.buttonSave.setOnClickListener {
+            if (!binding.buttonSave.isEnabled || viewModel.isSaveInProgress) return@setOnClickListener
             val draft = runCatching(::buildRule).getOrElse {
                 showValidationError(it)
                 return@setOnClickListener
             }
-            val vectorResult = runCatching { viewModel.runVectors(draft) }.getOrElse {
-                showValidationError(it)
-                return@setOnClickListener
-            }
-            if (draft.enabled && !vectorResult.allPassed) {
-                vectorRunResult = vectorResult
-                renderVectors()
-                showActivationBlocked(draft, vectorResult.failingCount)
-            } else {
-                saveRule(draft)
-            }
+            val saveRevision = viewModel.draftRevision
+            inferGeneration++
+            vectorRunGeneration++
+            viewModel.startSave(draft, saveRevision, runVectorCheck = true)
+            updateControlAvailability()
         }
-        binding.buttonAddTestVector.setOnClickListener { showAddVectorDialog() }
+        binding.buttonAddTestVector.setOnClickListener {
+            if (!formInputsEnabled) return@setOnClickListener
+            showAddVectorDialog()
+        }
         binding.buttonRunAllTestVectors.setOnClickListener {
+            if (!formInputsEnabled) return@setOnClickListener
             val draft = runCatching(::buildRule).getOrElse {
                 showValidationError(it)
                 return@setOnClickListener
             }
-            runCatching { viewModel.runVectors(draft) }
-                .onSuccess {
-                    vectorRunResult = it
-                    renderVectors()
-                }
-                .onFailure(::showValidationError)
+            val runGeneration = ++vectorRunGeneration
+            lifecycleScope.launch {
+                runSuspendCatching { viewModel.runVectors(draft) }
+                    .onSuccess {
+                        if (runGeneration == vectorRunGeneration && !isFinishing && !isDestroyed) {
+                            vectorRunResult = it
+                            renderVectors()
+                        }
+                    }
+                    .onFailure(::showValidationError)
+            }
         }
         binding.buttonRunTest.setOnClickListener {
+            if (!formInputsEnabled) return@setOnClickListener
             val url = binding.editTestUrl.text?.toString().orEmpty()
             val draft = runCatching(::buildRule).getOrElse {
                 showValidationError(it)
                 return@setOnClickListener
             }
             lifecycleScope.launch {
-                runCatching {
+                runSuspendCatching {
                     viewModel.preview(
                         draft,
                         url,
@@ -251,7 +482,12 @@ class RuleEditorActivity : BaseActivity() {
                     )
                 }.onSuccess { result ->
                     val trace = result.trace.joinToString("\n") {
-                        "${it.phase.name}: ${it.ruleName} — ${it.status.name}"
+                        getString(
+                            R.string.custom_rule_trace_line,
+                            localizedPhaseLabel(it.phase),
+                            it.ruleName,
+                            localizedTraceStatusLabel(it.status),
+                        )
                     }
                     binding.textTestResult.text = buildString {
                         append(getString(R.string.custom_rule_test_result, result.url))
@@ -265,42 +501,64 @@ class RuleEditorActivity : BaseActivity() {
             }
         }
         binding.buttonDelete.setOnClickListener {
+            if (!formInputsEnabled || viewModel.isSaveInProgress) return@setOnClickListener
             val rule = original ?: return@setOnClickListener
             MaterialAlertDialogBuilder(this)
                 .setMessage(getString(R.string.custom_rule_delete_confirm, rule.name))
                 .setPositiveButton(R.string.custom_rule_delete) { _, _ ->
                     lifecycleScope.launch {
-                        viewModel.delete(rule.id)
-                        saved = true
-                        finish()
+                        runSuspendCatching { viewModel.delete(rule.id) }
+                            .onSuccess {
+                                saved = true
+                                finish()
+                            }
+                            .onFailure(::showActionError)
                     }
                 }
                 .setNegativeButton(R.string.cancel, null)
                 .show()
         }
         binding.buttonDuplicate.setOnClickListener {
+            if (!formInputsEnabled || viewModel.isSaveInProgress) return@setOnClickListener
             val rule = original ?: return@setOnClickListener
             lifecycleScope.launch {
-                val duplicate = viewModel.duplicate(rule.id)
-                saved = true
-                startActivity(Intent(this@RuleEditorActivity, RuleEditorActivity::class.java).apply {
-                    putExtra(EXTRA_RULE_ID, duplicate.id)
-                })
-                finish()
+                runSuspendCatching { viewModel.duplicate(rule.id) }
+                    .onSuccess { duplicate ->
+                        saved = true
+                        startActivity(Intent(this@RuleEditorActivity, RuleEditorActivity::class.java).apply {
+                            putExtra(EXTRA_RULE_ID, duplicate.id)
+                        })
+                        finish()
+                    }
+                    .onFailure(::showActionError)
             }
         }
     }
 
     private fun inferRuleFromExample() {
+        if (!formInputsEnabled || viewModel.isSaveInProgress) return
+        val myInferGen = ++inferGeneration
+        val startRevision = viewModel.draftRevision
+        val startBeforeRaw = binding.editExampleBefore.text?.toString().orEmpty()
+        val startDesiredRaw = binding.editExampleDesired.text?.toString().orEmpty()
+
+        fun isInferStale(): Boolean =
+            !formInputsEnabled ||
+                viewModel.isSaveInProgress ||
+                myInferGen != inferGeneration ||
+                startRevision != viewModel.draftRevision ||
+                binding.editExampleBefore.text?.toString().orEmpty() != startBeforeRaw ||
+                binding.editExampleDesired.text?.toString().orEmpty() != startDesiredRaw ||
+                isFinishing ||
+                isDestroyed
+
         lifecycleScope.launch {
+            if (isInferStale()) return@launch
             binding.layoutExampleBefore.error = null
             binding.layoutExampleDesired.error = null
-            val before = InputValidator.validateAndSanitizeInput(
-                binding.editExampleBefore.text?.toString().orEmpty()
-            )
-            val desired = InputValidator.validateAndSanitizeInput(
-                binding.editExampleDesired.text?.toString().orEmpty()
-            )
+            val before = InputValidator.validateAndSanitizeInput(startBeforeRaw)
+            val desired = InputValidator.validateAndSanitizeInput(startDesiredRaw)
+            if (isInferStale()) return@launch
             var valid = true
             if (before == null) {
                 binding.layoutExampleBefore.error =
@@ -316,10 +574,13 @@ class RuleEditorActivity : BaseActivity() {
 
             when (val result = viewModel.inferExample(requireNotNull(before), requireNotNull(desired))) {
                 is RuleExampleInferenceResult.Inferred -> {
+                    if (isInferStale()) return@launch
                     val inferred = result.draft.copy(
-                        name = getString(
-                            R.string.custom_rule_example_name,
-                            (result.draft.includeScope as RuleScope.ExactHost).host
+                        name = RuleRedirectCodec.truncateRuleName(
+                            getString(
+                                R.string.custom_rule_example_name,
+                                (result.draft.includeScope as RuleScope.ExactHost).host
+                            )
                         )
                     )
                     if (testVectors.size >= Constants.MAX_TEST_VECTORS_PER_RULE &&
@@ -332,10 +593,23 @@ class RuleEditorActivity : BaseActivity() {
                         ).show()
                         return@launch
                     }
-                    val redundant = runCatching {
+                    val redundant = runSuspendCatching {
                         viewModel.isExampleRedundant(requireNotNull(before), requireNotNull(desired))
                     }.getOrElse {
-                        showValidationError(it)
+                        if (!isInferStale()) {
+                            showValidationError(it)
+                        }
+                        return@launch
+                    }
+                    if (isInferStale()) return@launch
+                    if (testVectors.size >= Constants.MAX_TEST_VECTORS_PER_RULE &&
+                        inferred.testVectors.single() !in testVectors
+                    ) {
+                        Snackbar.make(
+                            binding.root,
+                            R.string.custom_rule_vector_limit_reached,
+                            Snackbar.LENGTH_LONG
+                        ).show()
                         return@launch
                     }
                     if (redundant) {
@@ -354,6 +628,7 @@ class RuleEditorActivity : BaseActivity() {
                     ).show()
                 }
                 is RuleExampleInferenceResult.Rejected -> {
+                    if (isInferStale()) return@launch
                     Snackbar.make(
                         binding.root,
                         exampleRejectionMessage(result.reason),
@@ -365,39 +640,30 @@ class RuleEditorActivity : BaseActivity() {
     }
 
     private fun populateInferredDraft(rule: CustomUrlRule) {
-        populateFields(rule)
+        val mergedVectors = testVectors.toMutableList()
         rule.testVectors.forEach { vector ->
-            if (vector !in testVectors) testVectors += vector
+            if (vector !in mergedVectors) mergedVectors += vector
         }
+        val inferredDraft = viewModel.draftFromRule(rule).copy(
+            testVectors = mergedVectors,
+            teachExpanded = binding.teachExampleFields.isVisible
+        )
+        vectorRunGeneration++
         vectorRunResult = null
-        renderVectors()
-        updateConditionalFields()
+        applyDraftToViews(inferredDraft)
+        viewModel.updateDraft(inferredDraft, markUserEdited = true)
     }
 
-    private fun saveRule(draft: CustomUrlRule) {
-        lifecycleScope.launch {
-            runCatching { viewModel.save(draft) }
-                .onSuccess {
-                    saved = true
-                    Snackbar.make(binding.root, R.string.custom_rule_saved, Snackbar.LENGTH_SHORT).show()
-                    finish()
-                }
-                .onFailure { error ->
-                    if (error is RuleActivationBlockedException) {
-                        showActivationBlocked(draft, error.failingVectorCount)
-                    } else {
-                        showValidationError(error)
-                    }
-                }
-        }
-    }
-
-    private fun showActivationBlocked(draft: CustomUrlRule, failingCount: Int) {
+    private fun showActivationBlocked(draft: CustomUrlRule, failingCount: Int, expectedRevision: Long) {
         MaterialAlertDialogBuilder(this)
             .setTitle(R.string.custom_rule_activation_blocked_title)
             .setMessage(getString(R.string.custom_rule_activation_blocked_message, failingCount))
             .setPositiveButton(R.string.custom_rule_save_disabled_draft) { _, _ ->
-                saveRule(draft.copy(enabled = false))
+                if (expectedRevision == viewModel.draftRevision) {
+                    inferGeneration++
+                    viewModel.startSave(draft.copy(enabled = false), expectedRevision, runVectorCheck = false)
+                    updateControlAvailability()
+                }
             }
             .setNegativeButton(R.string.custom_rule_fix_now, null)
             .show()
@@ -436,8 +702,10 @@ class RuleEditorActivity : BaseActivity() {
                     }
                     if (valid) {
                         testVectors += RuleTestVector(requireNotNull(input), requireNotNull(expected))
+                        vectorRunGeneration++
                         vectorRunResult = null
                         renderVectors()
+                        syncDraftToViewModel()
                         dialog.dismiss()
                     }
                 }
@@ -462,18 +730,22 @@ class RuleEditorActivity : BaseActivity() {
                     if (result.passed) R.drawable.ic_check else R.drawable.ic_error
                 )
             }
+            row.buttonDeleteTestVector.isEnabled = formInputsEnabled
             row.buttonDeleteTestVector.setOnClickListener {
+                if (!formInputsEnabled) return@setOnClickListener
                 testVectors.removeAt(index)
+                vectorRunGeneration++
                 vectorRunResult = null
                 renderVectors()
+                syncDraftToViewModel()
             }
             binding.vectorList.addView(row.root)
         }
 
         val vectorCount = testVectors.size
         val limitReached = vectorCount >= Constants.MAX_TEST_VECTORS_PER_RULE
-        binding.buttonAddTestVector.isEnabled = !limitReached
-        binding.buttonRunAllTestVectors.isEnabled = vectorCount > 0
+        binding.buttonAddTestVector.isEnabled = formInputsEnabled && !limitReached
+        binding.buttonRunAllTestVectors.isEnabled = formInputsEnabled && vectorCount > 0
         binding.textVectorLimit.text = if (limitReached) {
             getString(R.string.custom_rule_vector_limit_reached)
         } else {
@@ -496,160 +768,104 @@ class RuleEditorActivity : BaseActivity() {
     private fun observeRule() {
         lifecycleScope.launch {
             repeatOnLifecycle(Lifecycle.State.STARTED) {
-                viewModel.rule.collect { rule ->
-                    if (rule != null && original == null) {
-                        original = rule
-                        populate(rule)
-                        binding.buttonDelete.isVisible = true
-                        binding.buttonDuplicate.isVisible = true
+                launch {
+                    viewModel.loadState.collect { state ->
+                        when (state) {
+                            RuleEditorLoadState.CreatingNew -> {
+                                updateControlAvailability()
+                            }
+                            RuleEditorLoadState.LoadingExisting -> {
+                                updateControlAvailability()
+                            }
+                            RuleEditorLoadState.MissingExisting -> {
+                                updateControlAvailability()
+                                if (!isFinishing && !isDestroyed) {
+                                    saved = true
+                                    Toast.makeText(
+                                        this@RuleEditorActivity,
+                                        R.string.custom_rule_not_found,
+                                        Toast.LENGTH_LONG
+                                    ).show()
+                                    finish()
+                                }
+                            }
+                            is RuleEditorLoadState.LoadedExisting -> {
+                                original = state.original
+                                updateControlAvailability()
+                                binding.buttonDelete.isVisible = true
+                                binding.buttonDuplicate.isVisible = true
+                                if (!hydratedInitialRule) {
+                                    hydratedInitialRule = true
+                                    if (!viewModel.hasRestoredOrUserDraft && !viewModel.isSaveInProgress) {
+                                        applyDraftToViews(viewModel.currentDraft())
+                                        val runGeneration = ++vectorRunGeneration
+                                        lifecycleScope.launch {
+                                            val result = runSuspendCatching {
+                                                viewModel.runVectors(state.original)
+                                            }.getOrNull()
+                                            if (runGeneration == vectorRunGeneration && !isFinishing && !isDestroyed) {
+                                                vectorRunResult = result
+                                                renderVectors()
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+                launch {
+                    viewModel.saveState.collect { saveState ->
+                        when (saveState) {
+                            RuleEditorSaveState.Idle,
+                            RuleEditorSaveState.Saving -> {
+                                updateControlAvailability()
+                            }
+                            RuleEditorSaveState.SavedCleanly -> {
+                                if (!isFinishing && !isDestroyed) {
+                                    saved = true
+                                    updateControlAvailability()
+                                    Snackbar.make(binding.root, R.string.custom_rule_saved, Snackbar.LENGTH_SHORT).show()
+                                    finish()
+                                }
+                            }
+                            is RuleEditorSaveState.SavedWithNewerDraft -> {
+                                viewModel.consumeSaveEvent(saveState.eventId)
+                                if (!isFinishing && !isDestroyed) {
+                                    applyDraftToViews(viewModel.currentDraft())
+                                    updateControlAvailability()
+                                }
+                            }
+                            is RuleEditorSaveState.ActivationBlocked -> {
+                                viewModel.consumeSaveEvent(saveState.eventId)
+                                if (!isFinishing && !isDestroyed) {
+                                    saveState.vectorResult?.let { result ->
+                                        vectorRunResult = result
+                                        renderVectors()
+                                    }
+                                    updateControlAvailability()
+                                    showActivationBlocked(
+                                        saveState.draft,
+                                        saveState.failingCount,
+                                        saveState.expectedRevision,
+                                    )
+                                }
+                            }
+                            is RuleEditorSaveState.Failed -> {
+                                viewModel.consumeSaveEvent(saveState.eventId)
+                                if (!isFinishing && !isDestroyed) {
+                                    updateControlAvailability()
+                                    showValidationError(saveState.error)
+                                }
+                            }
+                        }
                     }
                 }
             }
         }
     }
 
-    private fun populate(rule: CustomUrlRule) {
-        populateFields(rule)
-        if (!vectorsRestoredFromState) {
-            testVectors.clear()
-            testVectors.addAll(rule.testVectors)
-            vectorRunResult = runCatching { viewModel.runVectors(rule) }.getOrNull()
-        }
-        renderVectors()
-        updateConditionalFields()
-    }
-
-    private fun populateFields(rule: CustomUrlRule) {
-        binding.editName.setText(rule.name)
-        binding.switchEnabled.isChecked = rule.enabled
-        setDropdownSelection(binding.spinnerPhase, phaseLabels, rule.phase.ordinal)
-        binding.checkMain.isChecked = ProcessingProfile.MAIN in rule.contexts
-        binding.checkShare.isChecked = ProcessingProfile.SHARE in rule.contexts
-        binding.checkBrowser.isChecked = ProcessingProfile.BROWSER in rule.contexts
-        setDropdownSelection(binding.spinnerScope, scopeLabels, scopeIndex(rule.includeScope))
-        binding.editScopeValue.setText(scopeValue(rule.includeScope))
-        binding.editExcludes.setText(rule.excludeScopes.joinToString("\n", transform = ::scopeLine))
-        setDropdownSelection(binding.spinnerAction, actionLabels, actionIndex(rule.action))
-        populateAction(rule.action)
-        binding.checkStop.isChecked = rule.stopAfterMatch
-    }
-
-    private fun populateAction(action: RuleAction) {
-        when (action) {
-            RuleAction.RemoveAllParams -> Unit
-            is RuleAction.RemoveParams -> {
-                binding.editActionValue.setText(action.names.joinToString("\n"))
-                binding.checkIgnoreCase.isChecked = action.ignoreCase
-            }
-            is RuleAction.KeepOnlyParams -> {
-                binding.editActionValue.setText(action.names.joinToString("\n"))
-                binding.checkIgnoreCase.isChecked = action.ignoreCase
-            }
-            is RuleAction.RegexReplace -> {
-                binding.editActionValue.setText(action.pattern)
-                binding.editReplacement.setText(action.replacement)
-                binding.checkIgnoreCase.isChecked = action.ignoreCase
-                binding.checkReplaceAll.isChecked = action.mode == ReplaceMode.ALL
-            }
-            is RuleAction.ExtractRedirect -> {
-                binding.editActionValue.setText(action.parameterName)
-                binding.checkIgnoreCase.isChecked = action.ignoreCase
-                setDropdownSelection(
-                    binding.spinnerDecodeMode,
-                    decodeModeLabels,
-                    action.decodeMode.ordinal
-                )
-            }
-            is RuleAction.TemplateRewrite -> binding.editActionValue.setText(action.template)
-        }
-    }
-
-    private fun buildRule(): CustomUrlRule {
-        val previous = original
-        val contexts = buildSet {
-            if (binding.checkMain.isChecked) add(ProcessingProfile.MAIN)
-            if (binding.checkShare.isChecked) add(ProcessingProfile.SHARE)
-            if (binding.checkBrowser.isChecked) add(ProcessingProfile.BROWSER)
-        }
-        val include = parseScope(
-            selectedIndex(binding.spinnerScope, scopeLabels),
-            binding.editScopeValue.text?.toString().orEmpty()
-        )
-        val excludes = binding.editExcludes.text?.toString().orEmpty()
-            .lineSequence()
-            .map(String::trim)
-            .filter(String::isNotEmpty)
-            .map(::parseExclude)
-            .toList()
-        val action = parseAction()
-        return CustomUrlRule(
-            id = previous?.id ?: java.util.UUID.randomUUID().toString(),
-            name = binding.editName.text?.toString().orEmpty(),
-            enabled = binding.switchEnabled.isChecked,
-            sortOrder = previous?.sortOrder ?: Int.MAX_VALUE,
-            phase = RulePhase.entries[selectedIndex(binding.spinnerPhase, phaseLabels)],
-            contexts = contexts,
-            includeScope = include,
-            excludeScopes = excludes,
-            action = action,
-            stopAfterMatch = binding.checkStop.isChecked,
-            testVectors = testVectors.toList(),
-            createdAt = previous?.createdAt ?: System.currentTimeMillis(),
-            updatedAt = System.currentTimeMillis()
-        )
-    }
-
-    private fun parseAction(): RuleAction {
-        val value = binding.editActionValue.text?.toString().orEmpty()
-        val ignoreCase = binding.checkIgnoreCase.isChecked
-        return when (selectedIndex(binding.spinnerAction, actionLabels)) {
-            0 -> RuleAction.RemoveAllParams
-            1 -> RuleAction.RemoveParams(parseLines(value), ignoreCase)
-            2 -> RuleAction.KeepOnlyParams(parseLines(value), ignoreCase)
-            3 -> RuleAction.RegexReplace(
-                pattern = value,
-                replacement = binding.editReplacement.text?.toString().orEmpty(),
-                mode = if (binding.checkReplaceAll.isChecked) ReplaceMode.ALL else ReplaceMode.FIRST,
-                ignoreCase = ignoreCase
-            )
-            4 -> RuleAction.ExtractRedirect(
-                parameterName = value.trim(),
-                ignoreCase = ignoreCase,
-                decodeMode = RedirectDecodeMode.entries[
-                    selectedIndex(binding.spinnerDecodeMode, decodeModeLabels)
-                ]
-            )
-            else -> RuleAction.TemplateRewrite(value)
-        }
-    }
-
-    private fun parseScope(index: Int, value: String): RuleScope = when (index) {
-        0 -> RuleScope.AllUrls
-        1 -> RuleScope.ExactHost(value.trim())
-        2 -> RuleScope.DomainAndSubdomains(value.trim())
-        3 -> RuleScope.HostList(
-            value.lineSequence()
-                .flatMap { it.split(',').asSequence() }
-                .map(String::trim)
-                .filter(String::isNotEmpty)
-                .map {
-                    if (it.startsWith("=")) {
-                        HostScopeEntry(it.removePrefix("="), HostMatchMode.EXACT)
-                    } else {
-                        HostScopeEntry(it, HostMatchMode.DOMAIN_AND_SUBDOMAINS)
-                    }
-                }
-                .toList()
-        )
-        else -> RuleScope.UrlRegex(value, binding.checkIgnoreCase.isChecked)
-    }
-
-    private fun parseExclude(value: String): RuleScope = when {
-        value.startsWith("regex:", ignoreCase = true) ->
-            RuleScope.UrlRegex(value.substringAfter(':'), binding.checkIgnoreCase.isChecked)
-        value.startsWith("=") -> RuleScope.ExactHost(value.removePrefix("="))
-        else -> RuleScope.DomainAndSubdomains(value)
-    }
+    private fun buildRule(): CustomUrlRule = viewModel.buildRule(captureDraftFromViews())
 
     private fun updateConditionalFields() {
         val scope = selectedIndex(binding.spinnerScope, scopeLabels)
@@ -674,8 +890,7 @@ class RuleEditorActivity : BaseActivity() {
         binding.layoutReplacement.isVisible = action == 3
         binding.checkReplaceAll.isVisible = action == 3
         binding.layoutDecodeMode.isVisible = action == 4
-        binding.checkIgnoreCase.isVisible = action in 1..4 ||
-            scope == 4
+        binding.checkIgnoreCase.isVisible = action in 1..4 || scope == 4
     }
 
     private fun confirmDiscard() {
@@ -690,17 +905,56 @@ class RuleEditorActivity : BaseActivity() {
             .show()
     }
 
-    private fun hasUnsavedChanges(): Boolean {
-        val initial = original ?: return !binding.editName.text.isNullOrBlank() || testVectors.isNotEmpty()
-        return runCatching {
-            buildRule().copy(updatedAt = initial.updatedAt) != initial
-        }.getOrDefault(true)
+    private fun hasUnsavedChanges(): Boolean = viewModel.hasUnsavedChanges(captureDraftFromViews())
+
+    private fun localizedPhaseLabel(phase: RulePhase): String = when (phase) {
+        RulePhase.PRE_CLEAN -> getString(R.string.custom_rule_phase_pre)
+        RulePhase.POST_CLEAN -> getString(R.string.custom_rule_phase_post)
+        RulePhase.POST_CONVERSION -> getString(R.string.custom_rule_phase_final)
+    }
+
+    private fun localizedTraceStatusLabel(status: RuleTraceStatus): String = when (status) {
+        RuleTraceStatus.DISABLED -> getString(R.string.custom_rule_trace_status_disabled)
+        RuleTraceStatus.CONTEXT_MISS -> getString(R.string.custom_rule_trace_status_context_miss)
+        RuleTraceStatus.SCOPE_MISS -> getString(R.string.custom_rule_trace_status_scope_miss)
+        RuleTraceStatus.EXCLUDED -> getString(R.string.custom_rule_trace_status_excluded)
+        RuleTraceStatus.NO_OP -> getString(R.string.custom_rule_trace_status_no_op)
+        RuleTraceStatus.APPLIED -> getString(R.string.custom_rule_trace_status_applied)
+        RuleTraceStatus.INVALID_OUTPUT -> getString(R.string.custom_rule_trace_status_invalid_output)
+        RuleTraceStatus.INVALID_RULE -> getString(R.string.custom_rule_trace_status_invalid_rule)
+        RuleTraceStatus.CYCLE -> getString(R.string.custom_rule_trace_status_cycle)
+        RuleTraceStatus.HOP_LIMIT -> getString(R.string.custom_rule_trace_status_hop_limit)
+    }
+
+    private fun formatRuleError(error: Throwable): String = when (error) {
+        is RuleStillLoadingException -> getString(R.string.custom_rule_still_loading)
+        is CustomRuleStorageLimitException -> when (error.kind) {
+            CustomRuleStorageLimitException.Kind.TEST_VECTOR_TOO_LONG ->
+                getString(R.string.error_rule_vector_too_long)
+            CustomRuleStorageLimitException.Kind.RULE_ROW_TOO_LARGE ->
+                getString(R.string.error_rule_row_too_large)
+            CustomRuleStorageLimitException.Kind.RECOVERY_BUNDLE_TOO_LARGE ->
+                getString(R.string.error_rule_file_too_large)
+            CustomRuleStorageLimitException.Kind.TOO_MANY_RECOVERY_FILES ->
+                getString(R.string.error_rule_too_many_recovery_files)
+            CustomRuleStorageLimitException.Kind.EMPTY_RECOVERY_SELECTION ->
+                getString(R.string.error_rule_backup_open_failed)
+        }
+        else -> error.message?.takeIf { it.isNotBlank() } ?: getString(R.string.error_rule_unexpected)
     }
 
     private fun showValidationError(error: Throwable) {
         Snackbar.make(
             binding.root,
-            getString(R.string.custom_rule_validation_error, error.message.orEmpty()),
+            getString(R.string.custom_rule_validation_error, formatRuleError(error)),
+            Snackbar.LENGTH_LONG
+        ).show()
+    }
+
+    private fun showActionError(error: Throwable) {
+        Snackbar.make(
+            binding.root,
+            getString(R.string.error_rule_action, formatRuleError(error)),
             Snackbar.LENGTH_LONG
         ).show()
     }
@@ -742,9 +996,7 @@ class RuleEditorActivity : BaseActivity() {
         selectedIndex: Int = 0,
         onSelected: (() -> Unit)? = null
     ) {
-        dropdown.setAdapter(
-            ArrayAdapter(this, android.R.layout.simple_list_item_1, values)
-        )
+        dropdown.setAdapter(NoFilterArrayAdapter(this, values))
         setDropdownSelection(dropdown, values, selectedIndex)
         dropdown.setOnItemClickListener { _, _, _, _ -> onSelected?.invoke() }
     }
@@ -759,49 +1011,30 @@ class RuleEditorActivity : BaseActivity() {
         values: List<String>,
         index: Int
     ) {
-        dropdown.setText(values[index], false)
+        val safeIndex = index.coerceIn(0, values.lastIndex)
+        dropdown.setText(values[safeIndex], false)
     }
 
-    private fun parseLines(value: String): List<String> =
-        value.lineSequence()
-            .flatMap { it.split(',').asSequence() }
-            .map(String::trim)
-            .filter(String::isNotEmpty)
-            .toList()
+    /**
+     * ArrayAdapter that never filters its options when restored text is placed into a
+     * MaterialAutoCompleteTextView across rotation or process death.
+     */
+    internal class NoFilterArrayAdapter(
+        context: Context,
+        private val items: List<String>
+    ) : ArrayAdapter<String>(context, android.R.layout.simple_list_item_1, items) {
+        private val noOpFilter = object : Filter() {
+            override fun performFiltering(constraint: CharSequence?): FilterResults =
+                FilterResults().apply {
+                    values = items
+                    count = items.size
+                }
 
-    private fun scopeIndex(scope: RuleScope): Int = when (scope) {
-        RuleScope.AllUrls -> 0
-        is RuleScope.ExactHost -> 1
-        is RuleScope.DomainAndSubdomains -> 2
-        is RuleScope.HostList -> 3
-        is RuleScope.UrlRegex -> 4
-    }
-
-    private fun scopeValue(scope: RuleScope): String = when (scope) {
-        RuleScope.AllUrls -> ""
-        is RuleScope.ExactHost -> scope.host
-        is RuleScope.DomainAndSubdomains -> scope.host
-        is RuleScope.HostList -> scope.entries.joinToString("\n") {
-            if (it.mode == HostMatchMode.EXACT) "=${it.host}" else it.host
+            override fun publishResults(constraint: CharSequence?, results: FilterResults?) {
+                notifyDataSetChanged()
+            }
         }
-        is RuleScope.UrlRegex -> scope.pattern
-    }
 
-    private fun scopeLine(scope: RuleScope): String = when (scope) {
-        RuleScope.AllUrls -> ""
-        is RuleScope.ExactHost -> "=${scope.host}"
-        is RuleScope.DomainAndSubdomains -> scope.host
-        is RuleScope.HostList -> scope.entries.joinToString(",") { it.host }
-        is RuleScope.UrlRegex -> "regex:${scope.pattern}"
+        override fun getFilter(): Filter = noOpFilter
     }
-
-    private fun actionIndex(action: RuleAction): Int = when (action) {
-        RuleAction.RemoveAllParams -> 0
-        is RuleAction.RemoveParams -> 1
-        is RuleAction.KeepOnlyParams -> 2
-        is RuleAction.RegexReplace -> 3
-        is RuleAction.ExtractRedirect -> 4
-        is RuleAction.TemplateRewrite -> 5
-    }
-
 }

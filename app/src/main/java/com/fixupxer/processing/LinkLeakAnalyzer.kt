@@ -20,6 +20,7 @@
 package com.fixupxer.processing
 
 import com.fixupxer.utils.Constants
+import com.fixupxer.rules.RuleRedirectCodec
 import java.io.ByteArrayOutputStream
 import java.nio.charset.StandardCharsets
 import java.util.Locale
@@ -87,10 +88,19 @@ object LinkLeakAnalyzer {
 
         findEmails(LeakComponent.PATH, url.rawPath)
         queryParameters.forEach { parameter ->
-            findEmails(LeakComponent.QUERY, parameter.value, parameter.name.takeIf { it.isNotEmpty() })
+            if (parameter.hasEquals) {
+                findEmails(LeakComponent.QUERY, parameter.value, parameter.name.takeIf { it.isNotEmpty() })
+            } else {
+                // Bare query token without '=' (e.g. ?alice@example.com): report without exposing value as param name.
+                findEmails(LeakComponent.QUERY, parameter.name, parameterName = null)
+            }
         }
         fragmentParameters.forEach { parameter ->
-            findEmails(LeakComponent.FRAGMENT, parameter.value, parameter.name.takeIf { it.isNotEmpty() })
+            if (parameter.hasEquals) {
+                findEmails(LeakComponent.FRAGMENT, parameter.value, parameter.name.takeIf { it.isNotEmpty() })
+            } else {
+                findEmails(LeakComponent.FRAGMENT, parameter.name, parameterName = null)
+            }
         }
         url.rawFragment?.let { findEmails(LeakComponent.FRAGMENT, it) }
 
@@ -105,11 +115,19 @@ object LinkLeakAnalyzer {
 
         findJwt(LeakComponent.PATH, url.rawPath)
         queryParameters.forEach { parameter ->
-            findJwt(LeakComponent.QUERY, parameter.value, parameter.name.takeIf { it.isNotEmpty() })
+            if (parameter.hasEquals) {
+                findJwt(LeakComponent.QUERY, parameter.value, parameter.name.takeIf { it.isNotEmpty() })
+            } else {
+                findJwt(LeakComponent.QUERY, parameter.name, parameterName = null)
+            }
         }
         url.rawQuery?.let { findJwt(LeakComponent.QUERY, it) }
         fragmentParameters.forEach { parameter ->
-            findJwt(LeakComponent.FRAGMENT, parameter.value, parameter.name.takeIf { it.isNotEmpty() })
+            if (parameter.hasEquals) {
+                findJwt(LeakComponent.FRAGMENT, parameter.value, parameter.name.takeIf { it.isNotEmpty() })
+            } else {
+                findJwt(LeakComponent.FRAGMENT, parameter.name, parameterName = null)
+            }
         }
         url.rawFragment?.let { findJwt(LeakComponent.FRAGMENT, it) }
 
@@ -127,8 +145,10 @@ object LinkLeakAnalyzer {
         add: (LeakFinding) -> Unit
     ) {
         parameters.forEach { parameter ->
+            if (!parameter.hasEquals) return@forEach
+            val decodedName = percentDecodeOnce(parameter.name).lowercase(Locale.ROOT)
             if (
-                parameter.name.lowercase(Locale.ROOT) in Constants.LEAK_SENSITIVE_PARAM_NAMES &&
+                decodedName in Constants.LEAK_SENSITIVE_PARAM_NAMES &&
                 percentDecodeOnce(parameter.value).length >= Constants.LEAK_MIN_TOKEN_VALUE_LENGTH
             ) {
                 add(LeakFinding(LeakCategory.TOKEN_PARAM, component, parameter.name))
@@ -142,11 +162,13 @@ object LinkLeakAnalyzer {
         add: (LeakFinding) -> Unit
     ) {
         val latitude = parameters.firstOrNull {
-            it.name.lowercase(Locale.ROOT) in Constants.LEAK_LATITUDE_PARAM_NAMES &&
+            it.hasEquals &&
+                percentDecodeOnce(it.name).lowercase(Locale.ROOT) in Constants.LEAK_LATITUDE_PARAM_NAMES &&
                 Constants.LEAK_PRECISE_COORDINATE_PATTERN.matches(percentDecodeOnce(it.value))
         }
         val longitude = parameters.firstOrNull {
-            it.name.lowercase(Locale.ROOT) in Constants.LEAK_LONGITUDE_PARAM_NAMES &&
+            it.hasEquals &&
+                percentDecodeOnce(it.name).lowercase(Locale.ROOT) in Constants.LEAK_LONGITUDE_PARAM_NAMES &&
                 Constants.LEAK_PRECISE_COORDINATE_PATTERN.matches(percentDecodeOnce(it.value))
         }
         if (latitude != null && longitude != null) {
@@ -164,10 +186,20 @@ object LinkLeakAnalyzer {
         rawQuery
             ?.split('&')
             ?.map { token ->
-                RawParameter(
-                    name = token.substringBefore('='),
-                    value = token.substringAfter('=', "")
-                )
+                val eqIndex = token.indexOf('=')
+                if (eqIndex >= 0) {
+                    RawParameter(
+                        name = token.substring(0, eqIndex),
+                        value = token.substring(eqIndex + 1),
+                        hasEquals = true
+                    )
+                } else {
+                    RawParameter(
+                        name = token,
+                        value = "",
+                        hasEquals = false
+                    )
+                }
             }
             ?: emptyList()
 
@@ -188,8 +220,9 @@ object LinkLeakAnalyzer {
             val bytes = ByteArrayOutputStream()
             var cursor = index
             while (cursor + 2 < value.length && value[cursor] == '%') {
-                val byte = value.substring(cursor + 1, cursor + 3).toIntOrNull(16) ?: break
-                bytes.write(byte)
+                val hi = RuleRedirectCodec.asciiHexValue(value[cursor + 1]) ?: break
+                val lo = RuleRedirectCodec.asciiHexValue(value[cursor + 2]) ?: break
+                bytes.write((hi shl 4) or lo)
                 cursor += 3
             }
             if (cursor == index) {
@@ -205,6 +238,7 @@ object LinkLeakAnalyzer {
 
     private data class RawParameter(
         val name: String,
-        val value: String
+        val value: String,
+        val hasEquals: Boolean = true
     )
 }

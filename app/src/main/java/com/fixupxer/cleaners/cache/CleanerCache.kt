@@ -31,6 +31,7 @@ data class CachedCleanResult(
     val operations: List<ChangeOperation>,
     val totalPasses: Int,
     val status: PipelineStatus = PipelineStatus.COMPLETE,
+    val touchedSensitiveData: Boolean = false,
 )
 
 /**
@@ -53,10 +54,42 @@ class CleanerCache @Inject constructor() {
         }
     )
     
+    data class LookupResult(
+        val entry: CachedCleanResult?,
+        val generation: Long
+    )
+
+    fun lookup(url: String, namespace: String = ""): LookupResult {
+        val key = Key(url, namespace)
+        return synchronized(cache) {
+            val found = cache[key]?.takeUnless { it.isExpired() }?.result
+            LookupResult(found, generation)
+        }
+    }
+
+    fun storeIfUnchanged(
+        url: String,
+        namespace: String = "",
+        result: CachedCleanResult,
+        expectedGeneration: Long
+    ) {
+        val key = Key(url, namespace)
+        synchronized(cache) {
+            if (expectedGeneration == generation) {
+                cache[key] = CacheEntry(result, System.currentTimeMillis())
+            }
+        }
+    }
+
     /**
      * Get a cleaned URL result from cache or compute it.
      */
-    fun getOrCompute(url: String, namespace: String = "", compute: () -> CachedCleanResult): CachedCleanResult {
+    fun getOrCompute(
+        url: String,
+        namespace: String = "",
+        shouldCache: (CachedCleanResult) -> Boolean = { true },
+        compute: () -> CachedCleanResult
+    ): CachedCleanResult {
         val key = Key(url, namespace)
         val startedGeneration = synchronized(cache) {
             cache[key]?.let { entry ->
@@ -65,11 +98,13 @@ class CleanerCache @Inject constructor() {
             generation
         }
         
-        // Compute and cache
+        // Compute and cache only when the entry is safe and generation did not advance.
         val result = compute()
-        synchronized(cache) {
-            if (startedGeneration == generation) {
-                cache[key] = CacheEntry(result, System.currentTimeMillis())
+        if (shouldCache(result)) {
+            synchronized(cache) {
+                if (startedGeneration == generation) {
+                    cache[key] = CacheEntry(result, System.currentTimeMillis())
+                }
             }
         }
         return result

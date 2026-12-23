@@ -286,16 +286,16 @@ class MainViewModel @Inject constructor(
                 url.trim() == it.processedInputUrl
             it.copy(
                 inputUrl = url,
-                isInstagramUrl = detection.isInstagramUrl,
-                isFacebookUrl = detection.isFacebookUrl,
-                isTwitterUrl = detection.isTwitterUrl,
-                isTikTokUrl = detection.isTikTokUrl,
-                isBlueskyUrl = detection.isBlueskyUrl,
-                isRedditUrl = detection.isRedditUrl,
-                isYouTubeUrl = detection.isYouTubeUrl,
-                isPinterestUrl = detection.isPinterestUrl,
-                isThreadsUrl = detection.isThreadsUrl,
-                detectedPlatform = detection.detectedPlatform,
+                isInstagramUrl = if (keepResult) it.isInstagramUrl else detection.isInstagramUrl,
+                isFacebookUrl = if (keepResult) it.isFacebookUrl else detection.isFacebookUrl,
+                isTwitterUrl = if (keepResult) it.isTwitterUrl else detection.isTwitterUrl,
+                isTikTokUrl = if (keepResult) it.isTikTokUrl else detection.isTikTokUrl,
+                isBlueskyUrl = if (keepResult) it.isBlueskyUrl else detection.isBlueskyUrl,
+                isRedditUrl = if (keepResult) it.isRedditUrl else detection.isRedditUrl,
+                isYouTubeUrl = if (keepResult) it.isYouTubeUrl else detection.isYouTubeUrl,
+                isPinterestUrl = if (keepResult) it.isPinterestUrl else detection.isPinterestUrl,
+                isThreadsUrl = if (keepResult) it.isThreadsUrl else detection.isThreadsUrl,
+                detectedPlatform = if (keepResult) it.detectedPlatform else detection.detectedPlatform,
                 processedUrl = if (keepResult) it.processedUrl else "",
                 actionUrl = if (keepResult) it.actionUrl else "",
                 processedInputUrl = if (keepResult) it.processedInputUrl else "",
@@ -469,7 +469,7 @@ class MainViewModel @Inject constructor(
                 val result = urlRepository.processUrl(url, false)
                 applyProcessResult(url, result, isLoading = false)
             } catch (e: Exception) {
-                Timber.e(e, "Error processing URL")
+                Timber.e("Error processing URL (${e.javaClass.simpleName})")
                 _uiState.update { 
                     it.copy(
                         processedUrl = "", 
@@ -529,7 +529,7 @@ class MainViewModel @Inject constructor(
                 val result = urlRepository.processUrl(url, false, previousProcessedUrl)
                 applyProcessResult(url, result)
             } catch (e: Exception) {
-                Timber.e(e, "Error reprocessing URL after conversion change")
+                Timber.e("Error reprocessing URL after conversion change (${e.javaClass.simpleName})")
                 _uiState.update {
                     it.copy(
                         processedUrl = "",
@@ -620,6 +620,8 @@ class MainViewModel @Inject constructor(
         val processedUrl = result.url
         Timber.d("MainViewModel processed URL (inputLength=${inputUrl.length}, outputLength=${processedUrl.length})")
         val status = resolveResultStatus(inputUrl, processedUrl)
+        val effectivePlatform = result.effectivePlatform
+        val useEffective = result.effectivePlatformEvaluated || effectivePlatform != null
         _uiState.update {
             it.copy(
                 processedUrl = processedUrl,
@@ -627,6 +629,16 @@ class MainViewModel @Inject constructor(
                 processedInputUrl = inputUrl,
                 resultStatus = status,
                 leakFindings = result.leakFindings,
+                isInstagramUrl = if (useEffective) effectivePlatform == ProxyPlatform.INSTAGRAM else it.isInstagramUrl,
+                isFacebookUrl = if (useEffective) effectivePlatform == ProxyPlatform.FACEBOOK else it.isFacebookUrl,
+                isTwitterUrl = if (useEffective) effectivePlatform == ProxyPlatform.X else it.isTwitterUrl,
+                isTikTokUrl = if (useEffective) effectivePlatform == ProxyPlatform.TIKTOK else it.isTikTokUrl,
+                isBlueskyUrl = if (useEffective) effectivePlatform == ProxyPlatform.BLUESKY else it.isBlueskyUrl,
+                isRedditUrl = if (useEffective) effectivePlatform == ProxyPlatform.REDDIT else it.isRedditUrl,
+                isYouTubeUrl = if (useEffective) effectivePlatform == ProxyPlatform.YOUTUBE else it.isYouTubeUrl,
+                isPinterestUrl = if (useEffective) effectivePlatform == ProxyPlatform.PINTEREST else it.isPinterestUrl,
+                isThreadsUrl = if (useEffective) effectivePlatform == ProxyPlatform.THREADS else it.isThreadsUrl,
+                detectedPlatform = if (useEffective) effectivePlatform else it.detectedPlatform,
                 isLoading = isLoading,
                 error = null
             )

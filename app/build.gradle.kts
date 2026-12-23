@@ -23,14 +23,14 @@ android {
         applicationId = "com.fixupxer"
         minSdk = 21
         targetSdk = 36
-        versionCode = 66
-        versionName = "2.11.4"
+        versionCode = 67
+        versionName = "2.11.5"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         
         // Add build config fields
-        buildConfigField("String", "VERSION_NAME", "\"2.11.4\"")
-        buildConfigField("int", "VERSION_CODE", "66")
+        buildConfigField("String", "VERSION_NAME", "\"2.11.5\"")
+        buildConfigField("int", "VERSION_CODE", "67")
     }
 
     signingConfigs {
@@ -94,6 +94,9 @@ android {
         unitTests {
             isIncludeAndroidResources = true
             isReturnDefaultValues = true
+            all {
+                it.maxHeapSize = "1536m"
+            }
         }
     }
     
@@ -138,13 +141,13 @@ tasks.configureEach {
 dependencies {
     // Core Android
     implementation(libs.androidx.core.ktx)
+    implementation(libs.androidx.activity.ktx)
     implementation(libs.androidx.lifecycle.runtime.ktx)
     implementation(libs.androidx.lifecycle.viewmodel.ktx)
     
     // Material Design
     implementation(libs.material)
     implementation(libs.androidx.appcompat)
-    implementation(libs.androidx.preference)
     
     // Coroutines
     implementation(libs.kotlinx.coroutines.android)

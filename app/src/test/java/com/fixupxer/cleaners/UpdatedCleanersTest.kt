@@ -394,6 +394,42 @@ class UpdatedCleanersTest {
         val url = "https://out.reddit.com/t3_abc123?token=AQAAtoken"
         assertEquals(url, RedditCleaner.clean(url))
     }
+
+    @Test
+    fun testRedditOutboundWrapperStrictValidationPreservesPlusAndRejectsAmbiguousOrUnsafeTargets() {
+        // Preserves '+' (must not turn '+' into space)
+        val withPlus = "https://out.reddit.com/t3_abc123?url=https%3A%2F%2Fexample.org%2Fsearch%3Fq%3Da+b&token=tok"
+        assertEquals("https://example.org/search?q=a+b", RedditCleaner.clean(withPlus))
+
+        val mustStayWrapped = listOf(
+            "https://evil.out.reddit.com/t3_abc123?url=https%3A%2F%2Fexample.org&token=tok",
+            "https://user:pw@out.reddit.com/t3_abc123?url=https%3A%2F%2Fexample.org&token=tok",
+            "https://out.reddit.com:8443/t3_abc123?url=https%3A%2F%2Fexample.org&token=tok",
+            "https://out.reddit.com/t3_abc123/extra?url=https%3A%2F%2Fexample.org&token=tok",
+            "https://out.reddit.com/invalid_token?url=https%3A%2F%2Fexample.org&token=tok",
+            "https://out.reddit.com/t3_abc123?url=https://one.example&url=https://two.example&token=tok",
+            "https://out.reddit.com/t3_abc123?url=https%3A%2F%2Fuser%3Apw%40example.org%2Fa&token=tok",
+            "https://out.reddit.com/t3_abc123?url=https%3A%2F%2Fuser%3Apw%40b%C3%BCcher.example%2Fa&token=tok",
+            "https://out.reddit.com/t3_abc123?url=https%3A%2F%2Fexample.org%2F%25ZZ&token=tok",
+            "https://out.reddit.com/t3_abc123?url=javascript%3Aalert%281%29&token=tok",
+            "https://out.reddit.com/t3_abc123#?url=https://example.org",
+            "https://out.reddit.com/t3_abc123?url=https://example.org/\uD83D&token=tok",
+        )
+        mustStayWrapped.forEach { input ->
+            assertEquals("Must stay wrapped: $input", input, RedditCleaner.clean(input))
+        }
+        // Raw emoji surrogate pair preserved cleanly in out.reddit.com and OfflineRedirectCleaner
+        assertEquals(
+            "https://example.org/😀",
+            RedditCleaner.clean("https://out.reddit.com/t3_abc123?url=https://example.org/😀&token=tok"),
+        )
+        assertEquals(
+            "https://example.org/😀",
+            com.fixupxer.cleaners.impl.OfflineRedirectCleaner.clean(
+                "https://l.facebook.com/l.php?u=https://example.org/😀"
+            ),
+        )
+    }
     
     @Test
     fun testRedditPostUrlStillCleaned() {

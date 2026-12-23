@@ -310,4 +310,124 @@ class InputValidatorTest {
         val zw = "https://exam\u200Bple.com/page"
         assertEquals("https://example.com/page", validate(zw))
     }
+
+    @Test
+    fun `wayback machine single-token archive urls are accepted while lookalikes and glued multi-urls stay rejected`() {
+        val validWayback = listOf(
+            "https://web.archive.org/web/20250101120000/https://example.com/article?utm_source=x",
+            "https://web.archive.org/web/*/https://www.example.com/page",
+            "https://web.archive.org/web/20250101id_/http://example.org/p?a=1",
+            "Archive copy: https://web.archive.org/web/20250101/https://example.com/page.",
+        )
+        validWayback.forEach { url ->
+            assertNotNull("Valid Wayback URL must be accepted: $url", validate(url))
+        }
+
+        val rejectedWayback = listOf(
+            "https://evil.web.archive.org/web/20250101/https://example.com/a",
+            "https://web.archive.org/web/20250101/https://example.com/a https://other.com/b",
+            "https://web.archive.org/web/20250101/https://example.com/redir/https://attacker.com/x",
+            "https://web.archive.org/web/not-a-timestamp/https://example.com/a",
+            "https://web.archive.org/web/20250101/https://google.cominstagram.com/a",
+            "https://web.archive.org/web/20250101/https://exa\u007Fmple.com/a",
+        )
+        rejectedWayback.forEach { url ->
+            assertNull("Unsafe or multi-URL Wayback input must be rejected: $url", validate(url))
+        }
+    }
+
+    @Test
+    fun `nested query url alongside prose and tld-like path segments are accepted`() {
+        val proseWithRedirect = "Read this: https://www.google.com/url?q=https://example.com/article&sa=D thanks"
+        assertEquals(proseWithRedirect, validate(proseWithRedirect))
+
+        val tldInPath = "https://docs.example.com/archive/foo.com-backup.org/report.html"
+        assertEquals(tldInPath, validate(tldInPath))
+
+        val uppercaseScheme = "HTTPS://EXAMPLE.COM/path?utm_source=1"
+        assertEquals(uppercaseScheme, validate(uppercaseScheme))
+
+        val wrappedLink = "See (<https://www.tiktok.com/@alice/video/123456>)!"
+        assertEquals(wrappedLink, validate(wrappedLink))
+    }
+
+    @Test
+    fun `control-glued multiple URLs report MULTIPLE_URLS while single-URL control attacks report OTHER`() = runBlocking {
+        assertEquals(
+            InputValidator.ValidationResult.Invalid(InputValidator.InvalidReason.MULTIPLE_URLS),
+            InputValidator.validate("www.instagram.com\u0000www.x.com"),
+        )
+        assertEquals(
+            InputValidator.ValidationResult.Invalid(InputValidator.InvalidReason.OTHER),
+            InputValidator.validate("www.insta\u0000gram.com"),
+        )
+        assertEquals(
+            InputValidator.ValidationResult.Invalid(InputValidator.InvalidReason.OTHER),
+            InputValidator.validate("https://exa\u007Fmple.com/a"),
+        )
+    }
+
+    @Test
+    fun `userinfo cannot bypass glued-domain checks and prose with dots or commas around a schemed URL is accepted`() = runBlocking {
+        // Userinfo with ':' must not truncate host inspection before glued domain
+        assertEquals(
+            InputValidator.ValidationResult.Invalid(InputValidator.InvalidReason.MULTIPLE_URLS),
+            InputValidator.validate("https://u:1@google.cominstagram.com/"),
+        )
+        assertEquals(
+            InputValidator.ValidationResult.Invalid(InputValidator.InvalidReason.MULTIPLE_URLS),
+            InputValidator.validate("https://web.archive.org/web/20250101/https://u:1@google.cominstagram.com/a"),
+        )
+        // Legitimate userinfo + port still passes
+        assertEquals("https://user:pass@example.com:8443/path", validate("https://user:pass@example.com:8443/path"))
+        // Space before port still fails
+        assertNull(validate("https://example.com: 80/a"))
+
+        // Prose containing dot-bearing tokens or trailing comma around a single schemed URL must pass
+        val acceptedProse = listOf(
+            "Look: https://x.com/u/status/1 via example.com",
+            "Release notes https://x.com/u/status/1 for Node.js and report.pdf",
+            "Sent by ana@mail.com https://x.com/u/status/1 Hvala.Pozdrav",
+            "Read https://example.com, thanks",
+            "Read (https://example.com/search?q=why?)",
+        )
+        acceptedProse.forEach { input ->
+            assertEquals("Expected prose input to pass: $input", input, validate(input))
+        }
+
+        // Bare domain WITH path/port/query/fragment (even wrapped in parens) after a schemed URL must fail as MULTIPLE_URLS
+        assertEquals(
+            InputValidator.ValidationResult.Invalid(InputValidator.InvalidReason.MULTIPLE_URLS),
+            InputValidator.validate("https://a.com/x?id=1 b.com/y"),
+        )
+        assertEquals(
+            InputValidator.ValidationResult.Invalid(InputValidator.InvalidReason.MULTIPLE_URLS),
+            InputValidator.validate("https://a.com/x?id=1 sub.b.org?ref=2"),
+        )
+        assertEquals(
+            InputValidator.ValidationResult.Invalid(InputValidator.InvalidReason.MULTIPLE_URLS),
+            InputValidator.validate("https://a.com/?q=1 b.com:443/x"),
+        )
+        assertEquals(
+            InputValidator.ValidationResult.Invalid(InputValidator.InvalidReason.MULTIPLE_URLS),
+            InputValidator.validate("https://a.com/?q=1 (b.com/x)"),
+        )
+        assertEquals(
+            InputValidator.ValidationResult.Invalid(InputValidator.InvalidReason.MULTIPLE_URLS),
+            InputValidator.validate("https://a.com/?q=1 b.com#!/route"),
+        )
+        assertEquals(
+            InputValidator.ValidationResult.Invalid(InputValidator.InvalidReason.MULTIPLE_URLS),
+            InputValidator.validate("https://a.com/?q=1 b.com#:~:text=hello"),
+        )
+        assertEquals(
+            InputValidator.ValidationResult.Invalid(InputValidator.InvalidReason.MULTIPLE_URLS),
+            InputValidator.validate("https://a.com/?q=1 b.com#.chapter"),
+        )
+        // Sentence-ending question mark after a dot-bearing prose token must NOT trigger MULTIPLE_URLS
+        assertEquals(
+            "Do you use Node.js? https://a.com/x",
+            validate("Do you use Node.js? https://a.com/x"),
+        )
+    }
 }

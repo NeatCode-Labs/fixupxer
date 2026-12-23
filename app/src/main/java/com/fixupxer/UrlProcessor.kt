@@ -24,7 +24,6 @@ import android.net.Uri
 import com.fixupxer.cleaners.CleanerService
 import com.fixupxer.processing.PlatformDomainConverter
 import com.fixupxer.processing.ProxySelections
-import com.fixupxer.processing.UrlNormalizer
 import com.fixupxer.utils.Constants
 import com.fixupxer.utils.ProxyPlatform
 import timber.log.Timber
@@ -70,10 +69,7 @@ class UrlProcessor @Inject constructor(
             var wasAlreadyClean = true
 
             if (cleanTracking) {
-                Timber.d(
-                    "Using cleaner service (host=${UrlNormalizer.extractAsciiHost(decodedUrl) ?: "unknown"}, " +
-                        "length=${decodedUrl.length})"
-                )
+                Timber.d("Using cleaner service (length=${decodedUrl.length})")
                 wasAlreadyClean = !cleanerService.wouldModifyUrl(decodedUrl)
                 finalUrl = cleanerService.deepClean(decodedUrl)
             }
@@ -88,7 +84,7 @@ class UrlProcessor @Inject constructor(
             val wasModified = convertedUrl != decodedUrl
             Pair(convertedUrl, wasAlreadyClean && !wasModified)
         } catch (e: Exception) {
-            Timber.e(e, "Error processing URL")
+            Timber.e("Error processing URL (${e.javaClass.simpleName})")
             throw IllegalArgumentException("Error processing URL: ${e.message}")
         }
     }
@@ -106,7 +102,7 @@ class UrlProcessor @Inject constructor(
                 cleaned
             }
         } catch (e: Exception) {
-            Timber.e(e, "Error converting IDN domain")
+            Timber.e("Error converting IDN domain (${e.javaClass.simpleName})")
             cleaned
         }
     }
@@ -159,7 +155,7 @@ class UrlProcessor @Inject constructor(
                 selections = selections,
             )
         } catch (e: Exception) {
-            Timber.e(e, "Error processing URL for sharing")
+            Timber.e("Error processing URL for sharing (${e.javaClass.simpleName})")
             url
         }
     }
@@ -168,7 +164,7 @@ class UrlProcessor @Inject constructor(
         return try {
             if (isValidUrlSimple(url)) return true
             val uri = Uri.parse(url)
-            uri.scheme != null && (uri.scheme == "http" || uri.scheme == "https")
+            uri.scheme != null && (uri.scheme.equals("http", ignoreCase = true) || uri.scheme.equals("https", ignoreCase = true))
         } catch (e: Exception) {
             false
         }
@@ -201,14 +197,10 @@ class UrlProcessor @Inject constructor(
     fun cleanUrl(url: String): String {
         if (url.isEmpty()) return url
         return try {
-            Timber.d(
-                "Using cleaner service for cleanUrl " +
-                    "(host=${UrlNormalizer.extractAsciiHost(url.trim()) ?: "unknown"}, " +
-                    "length=${url.length})"
-            )
+            Timber.d("Using cleaner service for cleanUrl (length=${url.length})")
             cleanerService.deepClean(url.trim())
         } catch (e: Exception) {
-            Timber.e(e, "Error cleaning URL")
+            Timber.e("Error cleaning URL (${e.javaClass.simpleName})")
             url
         }
     }
@@ -222,24 +214,50 @@ class UrlProcessor @Inject constructor(
 
     companion object {
         private val URL_PATTERN = Regex(
-            "(https?://[^\\s]+?)(?=https?://|\\s|$)",
+            "https?://[^\\s]+",
             RegexOption.IGNORE_CASE
         )
 
         private val VALID_URL_PATTERN = Regex(
             "^(https?://)?" +
-                "((([a-z\\d]([a-z\\d-]*[a-z\\d])*)\\.)+[a-z]{2,}|" +
+                "((([a-z\\d]([a-z\\d-]*[a-z\\d])?)\\.)+[a-z]{2,}|" +
                 "((\\d{1,3}\\.){3}\\d{1,3}))" +
-                "(:\\d+)?(/[-a-z\\d%_.~+]*)*" +
+                "(:\\d+)?(/[-a-z\\d%_.~+@,:!*'()=;$&]*)*" +
                 "(\\?[;&a-z\\d%_.~+=-]*)?" +
                 "(#[-a-z\\d_]*)?$",
             RegexOption.IGNORE_CASE
         )
 
+        /**
+         * Trims surrounding prose punctuation from a matched URL token while keeping
+         * balanced parentheses/brackets (e.g. Wikipedia `Foo_(bar)`) intact.
+         */
+        internal fun trimSurroundingProsePunctuation(rawToken: String): String {
+            var token = rawToken
+            while (token.isNotEmpty()) {
+                val last = token.last()
+                val trim = when (last) {
+                    '.', ',', ';', ':', '!', '"', '\'', '>', '»' -> true
+                    '?' -> token.indexOf('?') == token.lastIndex
+                    ')' -> token.count { it == ')' } > token.count { it == '(' }
+                    ']' -> token.count { it == ']' } > token.count { it == '[' }
+                    '}' -> token.count { it == '}' } > token.count { it == '{' }
+                    else -> false
+                }
+                if (trim) {
+                    token = token.dropLast(1)
+                } else {
+                    break
+                }
+            }
+            return token
+        }
+
         private fun parseValidHttpUri(url: String): URI? {
             return try {
                 val uri = URI(url)
-                if ((uri.scheme == "http" || uri.scheme == "https") &&
+                if ((uri.scheme.equals("http", ignoreCase = true) ||
+                        uri.scheme.equals("https", ignoreCase = true)) &&
                     !uri.host.isNullOrBlank() &&
                     uri.host.contains(".")
                 ) {
@@ -265,11 +283,16 @@ class UrlProcessor @Inject constructor(
         private fun isValidUrlSimple(url: String): Boolean {
             if (url.isEmpty()) return false
             if (!VALID_URL_PATTERN.matches(url)) return false
-            if (!url.startsWith("http://") && !url.startsWith("https://")) return false
+            if (!url.startsWith("http://", ignoreCase = true) &&
+                !url.startsWith("https://", ignoreCase = true)
+            ) {
+                return false
+            }
             val domainStart = url.indexOf("://") + 3
-            val domainEnd = url.indexOf("/", domainStart).let { if (it == -1) url.length else it }
+            val domainEnd = url.indexOfAny(charArrayOf('/', '?', '#'), domainStart)
+                .let { if (it == -1) url.length else it }
             val domain = url.substring(domainStart, domainEnd)
-            val domainWithoutPort = domain.split(":").first()
+            val domainWithoutPort = domain.substringBefore(':')
             if (!domainWithoutPort.contains(".")) return false
             val parts = domainWithoutPort.split(".")
             if (parts.size < 2) return false
@@ -278,31 +301,31 @@ class UrlProcessor @Inject constructor(
         }
 
         fun extractUrls(text: String): List<String> {
-            val limitedText = if (text.length > Constants.MAX_INPUT_LENGTH) {
-                text.substring(0, Constants.MAX_INPUT_LENGTH)
-            } else {
-                text
-            }
+            if (text.length > Constants.MAX_INPUT_LENGTH) return emptyList()
             val urls = mutableListOf<String>()
-            URL_PATTERN.findAll(limitedText).forEach { urls.add(it.value) }
+            URL_PATTERN.findAll(text).forEach { match ->
+                val cleaned = trimSurroundingProsePunctuation(match.value)
+                if (cleaned.isNotEmpty() && !urls.contains(cleaned)) {
+                    urls.add(cleaned)
+                }
+            }
             val wwwPattern = Regex("(www\\.[a-zA-Z0-9\\-_.]+?\\.[a-zA-Z]{2,}[^\\s]*?)(?=www\\.|https?://|\\s|$)")
-            wwwPattern.findAll(limitedText).forEach { match ->
-                val candidate = "https://" + match.value.trimEnd('.', ',')
+            wwwPattern.findAll(text).forEach { match ->
+                val candidate = "https://" + trimSurroundingProsePunctuation(match.value)
                 if (!urls.contains(candidate)) urls.add(candidate)
             }
             return urls
         }
 
         fun findFirstValidUrl(text: String): String? {
-            val limitedText = if (text.length > Constants.MAX_INPUT_LENGTH) {
-                text.substring(0, Constants.MAX_INPUT_LENGTH)
-            } else {
-                text
-            }
-            if (limitedText.length < 4) return null
-            val trimmedText = limitedText.trim()
+            // Never silently truncate an overlong input mid-URL.
+            if (text.length > Constants.MAX_INPUT_LENGTH) return null
+            if (text.length < 4) return null
+            val trimmedText = text.trim()
             if (trimmedText.isNotEmpty() && !trimmedText.contains("\n") && !trimmedText.contains("\r")) {
-                if (trimmedText.startsWith("http://") || trimmedText.startsWith("https://")) {
+                if (trimmedText.startsWith("http://", ignoreCase = true) ||
+                    trimmedText.startsWith("https://", ignoreCase = true)
+                ) {
                     if (isValidUrlSimple(trimmedText)) return trimmedText
                     if (parseValidHttpUri(trimmedText) != null) return trimmedText
                     // Only query-tail spaces may be repaired; scheme and authority stay unchanged.
@@ -324,21 +347,16 @@ class UrlProcessor @Inject constructor(
                     }
                 }
             }
-            val searchText = if (limitedText.length > Constants.MAX_URL_SCAN_LENGTH) {
-                limitedText.substring(0, Constants.MAX_URL_SCAN_LENGTH)
-            } else {
-                limitedText
-            }
             return try {
-                val matcher = URL_PATTERN.find(searchText)
-                if (matcher != null) {
-                    val foundUrl = matcher.value
-                    if (isValidUrlSimple(foundUrl)) foundUrl else null
-                } else {
-                    null
+                for (match in URL_PATTERN.findAll(text)) {
+                    val candidate = trimSurroundingProsePunctuation(match.value)
+                    if (isValidUrlSimple(candidate) || parseValidHttpUri(candidate) != null) {
+                        return candidate
+                    }
                 }
+                null
             } catch (e: Exception) {
-                Timber.e(e, "Error finding URL in text")
+                Timber.e("Error finding URL in text (${e.javaClass.simpleName})")
                 null
             }
         }

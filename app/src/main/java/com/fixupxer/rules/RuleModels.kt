@@ -145,4 +145,5 @@ data class RuleEngineResult(
     val redirectRequested: Boolean,
     val trace: List<RuleTraceStep>,
     val invalidOutput: Boolean = false,
+    val touchedSensitiveData: Boolean = false,
 )

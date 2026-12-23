@@ -40,6 +40,7 @@ object CleanerModule {
     fun provideCleanerRegistry(): CleanerRegistry {
         return CleanerRegistry().apply {
             registerAll(CleanerCatalog.createBuiltInCleaners())
+            freeze()
         }
     }
-} 
+}

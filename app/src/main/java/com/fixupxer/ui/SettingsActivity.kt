@@ -304,6 +304,12 @@ class SettingsActivity : BaseActivity() {
                     status.disabledCount,
                     status.disabledCount,
                 )
+            CustomRulesEffectiveStatus.OVER_RULE_LIMIT ->
+                getString(
+                    R.string.custom_rules_status_over_limit,
+                    status.totalCount,
+                    Constants.MAX_CUSTOM_RULES,
+                )
         }
     }
 

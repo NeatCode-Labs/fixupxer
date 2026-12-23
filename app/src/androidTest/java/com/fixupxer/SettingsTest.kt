@@ -65,6 +65,7 @@ import androidx.test.espresso.contrib.RecyclerViewActions
 class SettingsTest {
     private lateinit var originalSettings: SettingsSnapshot
     private var originalAliasEnabled = false
+    private val activeScenarios = mutableListOf<ActivityScenario<*>>()
 
     @Before
     fun isolateSettings() {
@@ -79,14 +80,15 @@ class SettingsTest {
 
     @After
     fun restoreSettings() {
+        activeScenarios.forEach { runCatching { it.close() } }
+        activeScenarios.clear()
         val context = InstrumentationRegistry.getInstrumentation().targetContext
         assertTrue(PreferencesManager(context).replaceSettingsSnapshot(originalSettings))
         BrowserModeUtils.setBrowserAliasEnabled(context, originalAliasEnabled)
     }
-    
-    private fun launchMainActivity() {
-        ActivityScenario.launch(MainActivity::class.java)
-    }
+
+    private fun launchMainActivity(): ActivityScenario<MainActivity> =
+        ActivityScenario.launch(MainActivity::class.java).also { activeScenarios.add(it) }
 
     @Test
     fun testDominantHandSelectorsMatchScreenSides() {
@@ -316,83 +318,83 @@ class SettingsTest {
     
     @Test
     fun testConversionDefaultsDialog() {
-        ActivityScenario.launch(BrowserSettingsActivity::class.java)
-        
-        onView(withId(R.id.buttonConversionDefaults))
-            .perform(nestedScrollTo(), click())
-        
-        awaitAssertion {
-            onView(withText(R.string.conversion_defaults_title))
-                .inRoot(isDialog())
-                .check(matches(isDisplayed()))
-        }
-        
-        // Every supported row shows a target line; anchor on the X row to avoid ambiguity.
-        onView(
-            allOf(
-                withId(R.id.textViewPrivacyTargetStatus),
-                hasSibling(withText(R.string.convert_twitter_browser)),
+        ActivityScenario.launch(BrowserSettingsActivity::class.java).use {
+            onView(withId(R.id.buttonConversionDefaults))
+                .perform(nestedScrollTo(), click())
+
+            awaitAssertion {
+                onView(withText(R.string.conversion_defaults_title))
+                    .inRoot(isDialog())
+                    .check(matches(isDisplayed()))
+            }
+
+            // Every supported row shows a target line; anchor on the X row to avoid ambiguity.
+            onView(
+                allOf(
+                    withId(R.id.textViewPrivacyTargetStatus),
+                    hasSibling(withText(R.string.convert_twitter_browser)),
+                )
             )
-        )
-            .inRoot(isDialog())
-            .perform(scrollTo())
-            .check(matches(allOf(isDisplayed(), withText(R.string.browser_frontend_clean_only))))
+                .inRoot(isDialog())
+                .perform(scrollTo())
+                .check(matches(allOf(isDisplayed(), withText(R.string.browser_frontend_clean_only))))
 
-        // All seven platforms with Browser conversions are represented.
-        onView(withId(R.id.switchBrowserTwitter))
-            .inRoot(isDialog())
-            .perform(scrollTo())
-            .check(matches(isDisplayed()))
-        
-        onView(withId(R.id.switchBrowserBluesky))
-            .inRoot(isDialog())
-            .perform(scrollTo())
-            .check(matches(isDisplayed()))
-        
-        onView(withId(R.id.switchBrowserReddit))
-            .inRoot(isDialog())
-            .perform(scrollTo())
-            .check(matches(isDisplayed()))
+            // All seven platforms with Browser conversions are represented.
+            onView(withId(R.id.switchBrowserTwitter))
+                .inRoot(isDialog())
+                .perform(scrollTo())
+                .check(matches(isDisplayed()))
 
-        onView(withId(R.id.switchBrowserPinterest))
-            .inRoot(isDialog())
-            .perform(scrollTo())
-            .check(matches(isDisplayed()))
-        onView(withId(R.id.switchBrowserInstagram)).inRoot(isDialog()).perform(scrollTo()).check(matches(isDisplayed()))
-        onView(withId(R.id.switchBrowserTikTok)).inRoot(isDialog()).perform(scrollTo()).check(matches(isDisplayed()))
-        onView(withId(R.id.switchBrowserFacebook)).inRoot(isDialog()).perform(scrollTo()).check(matches(isDisplayed()))
+            onView(withId(R.id.switchBrowserBluesky))
+                .inRoot(isDialog())
+                .perform(scrollTo())
+                .check(matches(isDisplayed()))
+
+            onView(withId(R.id.switchBrowserReddit))
+                .inRoot(isDialog())
+                .perform(scrollTo())
+                .check(matches(isDisplayed()))
+
+            onView(withId(R.id.switchBrowserPinterest))
+                .inRoot(isDialog())
+                .perform(scrollTo())
+                .check(matches(isDisplayed()))
+            onView(withId(R.id.switchBrowserInstagram)).inRoot(isDialog()).perform(scrollTo()).check(matches(isDisplayed()))
+            onView(withId(R.id.switchBrowserTikTok)).inRoot(isDialog()).perform(scrollTo()).check(matches(isDisplayed()))
+            onView(withId(R.id.switchBrowserFacebook)).inRoot(isDialog()).perform(scrollTo()).check(matches(isDisplayed()))
+        }
     }
 
     @Test
     fun testBrowserControlsRemainAvailableWhenBrowserModeOff() {
-        ActivityScenario.launch(BrowserSettingsActivity::class.java)
+        ActivityScenario.launch(BrowserSettingsActivity::class.java).use {
+            onView(withId(R.id.switchBrowserMode))
+                .check(matches(isNotChecked()))
 
-        onView(withId(R.id.switchBrowserMode))
-            .check(matches(isNotChecked()))
+            onView(withId(R.id.buttonConversionDefaults))
+                .perform(nestedScrollTo())
+                .check(matches(allOf(isDisplayed(), isClickable())))
 
-        onView(withId(R.id.buttonConversionDefaults))
-            .perform(nestedScrollTo())
-            .check(matches(allOf(isDisplayed(), isClickable())))
-
-        onView(withId(R.id.textBrowserStatus))
-            .perform(nestedScrollTo())
-            .check(matches(isDisplayed()))
+            onView(withId(R.id.textBrowserStatus))
+                .perform(nestedScrollTo())
+                .check(matches(isDisplayed()))
+        }
     }
 
     @Test
     fun testConfigurationStatusDialog() {
-        ActivityScenario.launch(SettingsActivity::class.java)
+        ActivityScenario.launch(SettingsActivity::class.java).use {
+            onView(withId(R.id.configurationStatusNavigation))
+                .perform(nestedScrollTo(), click())
 
-        onView(withId(R.id.configurationStatusNavigation))
-            .perform(nestedScrollTo(), click())
-
-        awaitAssertion {
-            onView(withText(R.string.configuration_status_title))
-                .inRoot(isDialog())
-                .check(matches(isDisplayed()))
-            onView(withText(R.string.configuration_status_detail_browser_off))
-                .inRoot(isDialog())
-                .check(matches(isDisplayed()))
+            awaitAssertion {
+                onView(withText(R.string.configuration_status_title))
+                    .inRoot(isDialog())
+                    .check(matches(isDisplayed()))
+                onView(withText(R.string.configuration_status_detail_browser_off))
+                    .inRoot(isDialog())
+                    .check(matches(isDisplayed()))
+            }
         }
     }
 
@@ -412,44 +414,44 @@ class SettingsTest {
             delay(100)
         }
 
-        ActivityScenario.launch(BrowserSettingsActivity::class.java)
+        ActivityScenario.launch(BrowserSettingsActivity::class.java).use {
+            onView(withId(R.id.buttonConversionDefaults))
+                .perform(nestedScrollTo(), click())
 
-        onView(withId(R.id.buttonConversionDefaults))
-            .perform(nestedScrollTo(), click())
+            onView(isRoot()).perform(waitFor(1000))
 
-        onView(isRoot()).perform(waitFor(1000))
-
-        onView(
-            allOf(
-                withId(R.id.textViewChangePrivacyTarget),
-                hasSibling(withText(R.string.convert_twitter_browser)),
+            onView(
+                allOf(
+                    withId(R.id.textViewChangePrivacyTarget),
+                    hasSibling(withText(R.string.convert_twitter_browser)),
+                )
             )
-        )
-            .inRoot(isDialog())
-            .perform(click())
+                .inRoot(isDialog())
+                .perform(click())
 
-        onView(isRoot()).perform(waitFor(500))
+            onView(isRoot()).perform(waitFor(500))
 
-        onView(allOf(withText(R.string.browser_frontend_restore_readers), isDisplayed()))
-            .perform(click())
+            onView(allOf(withText(R.string.browser_frontend_restore_readers), isDisplayed()))
+                .perform(click())
 
-        onView(isRoot()).perform(waitFor(500))
+            onView(isRoot()).perform(waitFor(500))
 
-        onView(allOf(withText(containsString(Constants.NITTER_NET_DOMAIN)), isDisplayed()))
-            .perform(click())
+            onView(allOf(withText(containsString(Constants.NITTER_NET_DOMAIN)), isDisplayed()))
+                .perform(click())
 
-        onView(isRoot()).perform(waitFor(500))
+            onView(isRoot()).perform(waitFor(500))
 
-        onView(withId(R.id.btnSave))
-            .inRoot(isDialog())
-            .perform(click())
+            onView(withId(R.id.btnSave))
+                .inRoot(isDialog())
+                .perform(click())
 
-        onView(isRoot()).perform(waitFor(300))
+            onView(isRoot()).perform(waitFor(300))
 
-        val context = InstrumentationRegistry.getInstrumentation().targetContext
-        val saved = PreferencesManager(context).getBrowserFrontendPreferences().getValue(ProxyPlatform.X)
-        assertEquals("x_nitter_net", saved.targetId)
-        assertEquals(BrowserConversionMode.READER, saved.mode)
+            val context = InstrumentationRegistry.getInstrumentation().targetContext
+            val saved = PreferencesManager(context).getBrowserFrontendPreferences().getValue(ProxyPlatform.X)
+            assertEquals("x_nitter_net", saved.targetId)
+            assertEquals(BrowserConversionMode.READER, saved.mode)
+        }
     }
 
     @Test
@@ -525,77 +527,77 @@ class SettingsTest {
             delay(100)
         }
 
-        ActivityScenario.launch(BrowserSettingsActivity::class.java)
+        ActivityScenario.launch(BrowserSettingsActivity::class.java).use {
+            onView(withId(R.id.buttonConversionDefaults))
+                .perform(nestedScrollTo(), click())
 
-        onView(withId(R.id.buttonConversionDefaults))
-            .perform(nestedScrollTo(), click())
+            onView(isRoot()).perform(waitFor(1000))
 
-        onView(isRoot()).perform(waitFor(1000))
-
-        onView(
-            allOf(
-                withId(R.id.textViewChangePrivacyTarget),
-                hasSibling(withText(R.string.convert_twitter_browser)),
-            )
-        )
-            .inRoot(isDialog())
-            .perform(click())
-
-        // Anchor on a reader target being rendered first: the checks below would
-        // pass trivially against the previous dialog if they ran before the picker appeared.
-        awaitAssertion {
-            onView(allOf(withText(containsString(Constants.NITTER_NET_DOMAIN)), isDisplayed()))
-                .check(matches(isDisplayed()))
-        }
-
-        // Browser picker includes eligible embed/readers and shared-roster actions.
-        // Experimental automatic targets remain excluded.
-        onView(withId(R.id.recyclerViewProxyPicker)).perform(
-            RecyclerViewActions.scrollTo<RecyclerView.ViewHolder>(
-                hasDescendant(withText(containsString(Constants.FIXUPX_DOMAIN)))
-            )
-        )
-        onView(withText(containsString(Constants.FIXUPX_DOMAIN))).check(matches(isDisplayed()))
-        onView(withText(containsString(Constants.TWIIIT_DOMAIN))).check(doesNotExist())
-        onView(withText(R.string.browser_frontend_group_embeds)).check(matches(isDisplayed()))
-        onView(withText(R.string.browser_frontend_group_readers)).check(matches(isDisplayed()))
-        onView(withId(R.id.buttonEmptyAddCustom)).check(matches(not(isDisplayed())))
-        listOf(R.string.proxy_action_add_custom, R.string.proxy_action_edit).forEach { label ->
-            onView(withId(R.id.recyclerViewProxyPicker)).perform(
-                RecyclerViewActions.scrollTo<RecyclerView.ViewHolder>(
-                    allOf(withId(R.id.buttonProxyAction), withText(label)),
+            onView(
+                allOf(
+                    withId(R.id.textViewChangePrivacyTarget),
+                    hasSibling(withText(R.string.convert_twitter_browser)),
                 )
             )
-            onView(allOf(withId(R.id.buttonProxyAction), withText(label), isDisplayed()))
-                .check(matches(isDisplayed()))
-        }
+                .inRoot(isDialog())
+                .perform(click())
 
-        onView(withId(R.id.recyclerViewProxyPicker)).perform(
-            RecyclerViewActions.scrollTo<RecyclerView.ViewHolder>(
-                hasDescendant(withText(containsString(Constants.NITTER_NET_DOMAIN))),
+            // Anchor on a reader target being rendered first: the checks below would
+            // pass trivially against the previous dialog if they ran before the picker appeared.
+            awaitAssertion {
+                onView(allOf(withText(containsString(Constants.NITTER_NET_DOMAIN)), isDisplayed()))
+                    .check(matches(isDisplayed()))
+            }
+
+            // Browser picker includes eligible embed/readers and shared-roster actions.
+            // Experimental automatic targets remain excluded.
+            onView(withId(R.id.recyclerViewProxyPicker)).perform(
+                RecyclerViewActions.scrollTo<RecyclerView.ViewHolder>(
+                    hasDescendant(withText(containsString(Constants.FIXUPX_DOMAIN)))
+                )
             )
-        )
-        onView(allOf(withText(containsString(Constants.NITTER_NET_DOMAIN)), isDisplayed()))
-            .perform(click())
+            onView(withText(containsString(Constants.FIXUPX_DOMAIN))).check(matches(isDisplayed()))
+            onView(withText(containsString(Constants.TWIIIT_DOMAIN))).check(doesNotExist())
+            onView(withText(R.string.browser_frontend_group_embeds)).check(matches(isDisplayed()))
+            onView(withText(R.string.browser_frontend_group_readers)).check(matches(isDisplayed()))
+            onView(withId(R.id.buttonEmptyAddCustom)).check(matches(not(isDisplayed())))
+            listOf(R.string.proxy_action_add_custom, R.string.proxy_action_edit).forEach { label ->
+                onView(withId(R.id.recyclerViewProxyPicker)).perform(
+                    RecyclerViewActions.scrollTo<RecyclerView.ViewHolder>(
+                        allOf(withId(R.id.buttonProxyAction), withText(label)),
+                    )
+                )
+                onView(allOf(withId(R.id.buttonProxyAction), withText(label), isDisplayed()))
+                    .check(matches(isDisplayed()))
+            }
 
-        // The picker dismisses back to the defaults dialog; a fixed wait on isRoot() throws
-        // RootViewWithoutFocusException while that transition is in flight.
-        awaitAssertion {
+            onView(withId(R.id.recyclerViewProxyPicker)).perform(
+                RecyclerViewActions.scrollTo<RecyclerView.ViewHolder>(
+                    hasDescendant(withText(containsString(Constants.NITTER_NET_DOMAIN))),
+                )
+            )
+            onView(allOf(withText(containsString(Constants.NITTER_NET_DOMAIN)), isDisplayed()))
+                .perform(click())
+
+            // The picker dismisses back to the defaults dialog; a fixed wait on isRoot() throws
+            // RootViewWithoutFocusException while that transition is in flight.
+            awaitAssertion {
+                onView(withId(R.id.btnSave))
+                    .inRoot(isDialog())
+                    .check(matches(isDisplayed()))
+            }
+
             onView(withId(R.id.btnSave))
                 .inRoot(isDialog())
-                .check(matches(isDisplayed()))
-        }
+                .perform(click())
 
-        onView(withId(R.id.btnSave))
-            .inRoot(isDialog())
-            .perform(click())
-
-        val context = InstrumentationRegistry.getInstrumentation().targetContext
-        awaitAssertion {
-            assertEquals(
-                "x_nitter_net",
-                PreferencesManager(context).getBrowserFrontendPreferences()[ProxyPlatform.X]?.targetId,
-            )
+            val context = InstrumentationRegistry.getInstrumentation().targetContext
+            awaitAssertion {
+                assertEquals(
+                    "x_nitter_net",
+                    PreferencesManager(context).getBrowserFrontendPreferences()[ProxyPlatform.X]?.targetId,
+                )
+            }
         }
     }
 
@@ -654,58 +656,58 @@ class SettingsTest {
             delay(100)
         }
         
-        ActivityScenario.launch(BrowserSettingsActivity::class.java)
-        
-        // Open conversion defaults dialog
-        onView(withId(R.id.buttonConversionDefaults))
-            .perform(nestedScrollTo(), click())
-        
-        // Wait for dialog
-        onView(isRoot()).perform(waitFor(1000))
-        
-        // Toggle Twitter conversion off
-        onView(withId(R.id.switchBrowserTwitter))
-            .inRoot(isDialog())
-            .perform(scrollTo(), click())
-        
-        onView(withId(R.id.switchBrowserBluesky))
-            .inRoot(isDialog())
-            .perform(scrollTo(), click())
+        ActivityScenario.launch(BrowserSettingsActivity::class.java).use {
+            // Open conversion defaults dialog
+            onView(withId(R.id.buttonConversionDefaults))
+                .perform(nestedScrollTo(), click())
 
-        onView(withId(R.id.switchBrowserReddit))
-            .inRoot(isDialog())
-            .perform(scrollTo(), click())
-        
-        // Save
-        onView(withId(R.id.btnSave))
-            .inRoot(isDialog())
-            .perform(click())
-        
-        // Verify dialog is dismissed
-        onView(withId(R.id.btnSave))
-            .check(doesNotExist())
-        
-        // Reopen dialog to verify changes were saved
-        onView(withId(R.id.buttonConversionDefaults))
-            .perform(nestedScrollTo(), click())
-        
-        // Verify toggles are still off
-        onView(withId(R.id.switchBrowserTwitter))
-            .inRoot(isDialog())
-            .perform(scrollTo())
-            .check(matches(isNotChecked()))
-        
-        onView(withId(R.id.switchBrowserBluesky))
-            .inRoot(isDialog())
-            .perform(scrollTo())
-            .check(matches(isNotChecked()))
+            // Wait for dialog
+            onView(isRoot()).perform(waitFor(1000))
 
-        onView(withId(R.id.switchBrowserReddit))
-            .inRoot(isDialog())
-            .perform(scrollTo())
-            .check(matches(isNotChecked()))
+            // Toggle Twitter conversion off
+            onView(withId(R.id.switchBrowserTwitter))
+                .inRoot(isDialog())
+                .perform(scrollTo(), click())
+
+            onView(withId(R.id.switchBrowserBluesky))
+                .inRoot(isDialog())
+                .perform(scrollTo(), click())
+
+            onView(withId(R.id.switchBrowserReddit))
+                .inRoot(isDialog())
+                .perform(scrollTo(), click())
+
+            // Save
+            onView(withId(R.id.btnSave))
+                .inRoot(isDialog())
+                .perform(click())
+
+            // Verify dialog is dismissed
+            onView(withId(R.id.btnSave))
+                .check(doesNotExist())
+
+            // Reopen dialog to verify changes were saved
+            onView(withId(R.id.buttonConversionDefaults))
+                .perform(nestedScrollTo(), click())
+
+            // Verify toggles are still off
+            onView(withId(R.id.switchBrowserTwitter))
+                .inRoot(isDialog())
+                .perform(scrollTo())
+                .check(matches(isNotChecked()))
+
+            onView(withId(R.id.switchBrowserBluesky))
+                .inRoot(isDialog())
+                .perform(scrollTo())
+                .check(matches(isNotChecked()))
+
+            onView(withId(R.id.switchBrowserReddit))
+                .inRoot(isDialog())
+                .perform(scrollTo())
+                .check(matches(isNotChecked()))
+        }
     }
-    
+
     @Test
     fun testConversionDefaultsCancel() {
         runBlocking {
@@ -715,43 +717,43 @@ class SettingsTest {
             manager.setBrowserConvertBlueskyEnabled(true)
             manager.setBrowserConvertRedditEnabled(true)
             manager.setBrowserConvertPinterestEnabled(true)
-            
+
             delay(100)
         }
-        
-        ActivityScenario.launch(BrowserSettingsActivity::class.java)
-        
-        // Open conversion defaults dialog
-        onView(withId(R.id.buttonConversionDefaults))
-            .perform(nestedScrollTo(), click())
-        
-        awaitAssertion {
-            onView(withText(R.string.conversion_defaults_title))
+
+        ActivityScenario.launch(BrowserSettingsActivity::class.java).use {
+            // Open conversion defaults dialog
+            onView(withId(R.id.buttonConversionDefaults))
+                .perform(nestedScrollTo(), click())
+
+            awaitAssertion {
+                onView(withText(R.string.conversion_defaults_title))
+                    .inRoot(isDialog())
+                    .check(matches(isDisplayed()))
+            }
+
+            onView(withId(R.id.switchBrowserPinterest))
                 .inRoot(isDialog())
-                .check(matches(isDisplayed()))
+                .perform(scrollTo(), click())
+
+            // Cancel
+            onView(withId(R.id.btnCancel))
+                .inRoot(isDialog())
+                .perform(click())
+
+            // Verify dialog is dismissed
+            onView(withId(R.id.btnSave))
+                .check(doesNotExist())
+
+            // Reopen dialog
+            onView(withId(R.id.buttonConversionDefaults))
+                .perform(nestedScrollTo(), click())
+
+            onView(withId(R.id.switchBrowserPinterest))
+                .inRoot(isDialog())
+                .perform(scrollTo())
+                .check(matches(isChecked()))
         }
-        
-        onView(withId(R.id.switchBrowserPinterest))
-            .inRoot(isDialog())
-            .perform(scrollTo(), click())
-        
-        // Cancel
-        onView(withId(R.id.btnCancel))
-            .inRoot(isDialog())
-            .perform(click())
-        
-        // Verify dialog is dismissed
-        onView(withId(R.id.btnSave))
-            .check(doesNotExist())
-        
-        // Reopen dialog
-        onView(withId(R.id.buttonConversionDefaults))
-            .perform(nestedScrollTo(), click())
-        
-        onView(withId(R.id.switchBrowserPinterest))
-            .inRoot(isDialog())
-            .perform(scrollTo())
-            .check(matches(isChecked()))
     }
     
     @Test

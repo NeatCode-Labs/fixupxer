@@ -120,6 +120,44 @@ object DominantHandLayoutHelper {
         }
     }
 
+    /**
+     * Adds the horizontal cutout/system-bar inset for the physical edge to which
+     * [historyButton] is currently pinned without disturbing its dominant-hand side.
+     */
+    fun applyHistoryHorizontalInset(
+        historyButton: View,
+        baseEdgeMarginPx: Int,
+        leftInsetPx: Int,
+        rightInsetPx: Int,
+    ) {
+        val params = historyButton.layoutParams as? ConstraintLayout.LayoutParams ?: return
+        val edge = historyEdge(historyButton)
+        val layoutDirection = historyButton.layoutDirection
+        val effectiveMargin = baseEdgeMarginPx +
+            if (edge == PhysicalEdge.LEFT) leftInsetPx else rightInsetPx
+        val marginStart = when {
+            edge == PhysicalEdge.LEFT && layoutDirection != View.LAYOUT_DIRECTION_RTL ->
+                effectiveMargin
+            edge == PhysicalEdge.RIGHT && layoutDirection == View.LAYOUT_DIRECTION_RTL ->
+                effectiveMargin
+            else -> 0
+        }
+        val marginEnd = when {
+            edge == PhysicalEdge.RIGHT && layoutDirection != View.LAYOUT_DIRECTION_RTL ->
+                effectiveMargin
+            edge == PhysicalEdge.LEFT && layoutDirection == View.LAYOUT_DIRECTION_RTL ->
+                effectiveMargin
+            else -> 0
+        }
+        if (params.marginStart == marginStart && params.marginEnd == marginEnd) {
+            return
+        }
+        params.marginStart = marginStart
+        params.marginEnd = marginEnd
+        params.resolveLayoutDirection(layoutDirection)
+        historyButton.layoutParams = params
+    }
+
     private fun copyLinearLayoutParams(
         source: ViewGroup.LayoutParams,
     ): LinearLayout.LayoutParams = when (source) {

@@ -16,7 +16,7 @@ FixupXer does not collect, upload, or synchronize personal user data. URLs are p
 
 ### Local Storage
 The app only stores the following data locally on your device:
-- Preferences: whether to clean tracking parameters, social-link conversion choices, selected built-in or custom embed proxies, the optional Auto-copy shared links setting (off by default), the Share after-clean action (Show result by default, or opt-in Skip result screen & share), Browser-mode settings (enabled state, post-clean action mode and priority order, X/Bluesky/Reddit/Pinterest Reader choices), remembered after-clean destinations (host → app choice only), app layout, and history settings (enabled state, maximum entries)
+- Preferences: social-link conversion choices, selected built-in or custom embed/reader frontends, the optional Auto-copy shared links setting (off by default), the Share after-clean action (Show result by default, or opt-in Skip result screen & share), Browser-mode settings (enabled state, post-clean action mode and priority order, separate Browser-mode frontend choices across seven platforms: X, Bluesky, Reddit, Pinterest, Instagram, TikTok, and Facebook custom domains), remembered after-clean destinations (host → app choice only), app layout, and history settings (enabled state, maximum entries)
 - Conversion history (optional, on by default, can be disabled or cleared at any time): the original URL, the cleaned URL, a timestamp, and the kind of change made — stored in a local database on your device only. If the Private Link Guard detects sensitive data (such as tokens, e-mail addresses, or precise coordinates) in the link you enter, the original URL is never saved: when cleaning removes all sensitive data, history keeps only the safe final URL marked as "Input redacted for privacy"; when sensitive data remains in the result, nothing is saved at all
 - Custom URL rules (optional): names, domains, patterns, replacements, templates, test URLs, ordering, and local rollback snapshots. Rules are stored in the local Room database and are not included in automatic cloud backup.
 
@@ -64,8 +64,7 @@ FixupXer as Android's default browser. FixupXer processes only eligible HTTP(S)
 links that Android routes to it; verified App Links and in-app browsers may
 bypass the default browser. Processing remains local, and FixupXer never renders
 or loads a page. It then hands the result to the configured external action.
-Optional Browser privacy conversions use built-in Reader targets for X,
-Bluesky, Reddit, and Pinterest and are separate from Main/Share embed targets.
+Optional Browser-mode conversions are configured separately from Main/Share across seven platforms: built-in Reader targets (X, Bluesky, Reddit, Pinterest), built-in Embed targets (X, Bluesky, Instagram, TikTok), and user-added Custom domains (all seven platforms, including Facebook).
 
 ### External Help Links
 The **How to Use** buttons open FixupXer documentation hosted on GitHub through an external browser. This happens only when you tap a help link. FixupXer does not load the page itself; the selected browser and GitHub apply their own privacy policies.

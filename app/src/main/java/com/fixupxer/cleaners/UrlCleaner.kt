@@ -72,6 +72,20 @@ interface UrlCleaner {
      * @return The cleaned URL
      */
     fun clean(url: String): String
+
+    /**
+     * When true, subsequent cleaners in the same pass (such as general tracking removal)
+     * must leave [url] untouched (e.g. an unextracted signed redirect wrapper whose
+     * server-side query parameters must remain intact).
+     */
+    fun shouldPreserveUnchanged(url: String): Boolean = false
+
+    /**
+     * Returns true when [clean] transformed [originalUrl] into [cleanedUrl] by
+     * unwrapping a redirect wrapper, even when the extracted destination shares
+     * the same host (for example nested `out.reddit.com` links).
+     */
+    fun isRedirectExtraction(originalUrl: String, cleanedUrl: String): Boolean = false
 }
 
 /**

@@ -12,7 +12,7 @@ import com.fixupxer.utils.ProxyPlatform
 import com.fixupxer.utils.ProxyRoster
 import java.net.URI
 
-enum class PipelineStatus { COMPLETE, FRONTEND_UNAVAILABLE, UNSUPPORTED_CONVERSION, INVALID_RESULT, CYCLE, HOP_LIMIT, STALE_CONFIGURATION }
+enum class PipelineStatus { COMPLETE, FRONTEND_UNAVAILABLE, UNSUPPORTED_CONVERSION, INVALID_RESULT, CYCLE, HOP_LIMIT, STALE_CONFIGURATION, CLEANER_ERROR }
 
 data class BrowserFrontendSnapshot(
     val preferences: Map<ProxyPlatform, BrowserFrontendPreference>,

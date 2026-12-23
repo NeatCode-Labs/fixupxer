@@ -1,3 +1,24 @@
+# FixupXer v2.11.5 - Pipeline, security and reliability hardening
+
+December 23, 2026 · Version code 67
+
+- Preserve legitimate `https://` sequences inside paths and query values, including end-to-end Wayback Machine archive URLs, and tighten URL extraction for uppercase schemes, prose punctuation, `@`/`:`/`,` paths, hashbangs, and text fragments.
+- Enforce Private Link Guard sensitivity tracking across every custom-rule phase and built-in cleaner step, defer cleaner-cache writes until full pipeline completion, evaluate platform conversion toggles against the effective post-redirect destination, and zero out release Logcat output.
+- Harden offline redirect unwrapping in Google Search and `out.reddit.com` (keeping unextracted signed wrappers untouched), narrow Amazon ASIN canonicalization to storefront product paths (`/-/<lang>/`, `/dp/`, `/gp/product/`, `/gp/aw/d/`) while preserving regional `m.amazon.*` storefronts, and unify strict authority/IPv6 validation.
+- Improve Custom Rules & Backup reliability: pre-transaction rule-count enforcement, chunked multi-MB Room reads and multi-part recovery export/import, lossless `RuleEditorActivity` draft persistence across rotation/process death, single-pass bounded RE2J template/regex expansion, pure Kotlin Base64URL decoding, and off-main-thread SAF I/O.
+- Improve Android UI and system behavior: single-owner edge-to-edge WindowInsets across API 21–36, cancellable off-main-thread `ShareActivity` content-stream reading, `HistoryAdapter` self-excluding share chooser, atomic immutable `ProxyRoster`/`CleanerRegistry` snapshots, Material Components 1.13.0 stable, and Jetifier disabled.
+- Update Google Play description (Android Auto Backup accuracy) and internal documentation; zero permissions and 100% offline operation remain unchanged.
+
+### Technical Details
+
+- Minimum Android: 5.0 (API 21)
+- Target Android: 16 (API 36)
+- Version Code: 67
+- versionName: 2.11.5
+- Release verification and distribution status: BUILD_REPORT.md.
+
+---
+
 # FixupXer v2.11.4 - Cleaner vxTwitter and FxTwitter post links
 
 December 5, 2026 · Version code 66

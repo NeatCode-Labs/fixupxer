@@ -17,13 +17,17 @@ enum class CustomRulesEffectiveStatus {
     ON_WITHOUT_ACTIVE_RULES,
     OFF_WITH_PAUSED_RULES,
     OFF_WITH_DISABLED_RULES,
+    OVER_RULE_LIMIT,
 }
 
 data class CustomRulesStatus(
     val status: CustomRulesEffectiveStatus,
     val enabledCount: Int,
     val disabledCount: Int,
-)
+) {
+    val totalCount: Int
+        get() = enabledCount + disabledCount
+}
 
 object SettingsStatusResolver {
 
@@ -35,7 +39,10 @@ object SettingsStatusResolver {
         require(enabledCount >= 0)
         require(disabledCount >= 0)
 
+        val totalCount = enabledCount + disabledCount
         val status = when {
+            totalCount > Constants.MAX_CUSTOM_RULES ->
+                CustomRulesEffectiveStatus.OVER_RULE_LIMIT
             enabledCount == 0 && disabledCount == 0 ->
                 CustomRulesEffectiveStatus.NO_RULES
             masterEnabled && enabledCount > 0 ->

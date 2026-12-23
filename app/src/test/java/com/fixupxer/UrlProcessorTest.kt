@@ -405,4 +405,93 @@ class UrlProcessorTest {
         assertEquals("https://example.com", urls[0])
         assertEquals("http://test.org/page", urls[1])
     }
+
+    @Test
+    fun `findFirstValidUrl handles uppercase scheme, social paths with special chars, punctuation, nested query urls, and wayback end-to-end`() {
+        assertEquals(
+            "HTTPS://EXAMPLE.COM/Path?a=1",
+            UrlProcessor.findFirstValidUrl("HTTPS://EXAMPLE.COM/Path?a=1"),
+        )
+        assertEquals(
+            "https://www.tiktok.com/@alice/video/123456",
+            UrlProcessor.findFirstValidUrl("Watch this: https://www.tiktok.com/@alice/video/123456!"),
+        )
+        assertEquals(
+            "https://www.threads.net/@alice/post/ABC123",
+            UrlProcessor.findFirstValidUrl("Thread (https://www.threads.net/@alice/post/ABC123)."),
+        )
+        assertEquals(
+            "https://www.youtube.com/@AndroidDevelopers",
+            UrlProcessor.findFirstValidUrl("Channel: <https://www.youtube.com/@AndroidDevelopers>,"),
+        )
+        assertEquals(
+            "https://www.google.com/maps/@45.8150,15.9819,14z",
+            UrlProcessor.findFirstValidUrl("Pin: https://www.google.com/maps/@45.8150,15.9819,14z;"),
+        )
+        assertEquals(
+            "https://en.wikipedia.org/wiki/Category:Android_(operating_system)",
+            UrlProcessor.findFirstValidUrl("Wiki: https://en.wikipedia.org/wiki/Category:Android_(operating_system)."),
+        )
+        assertEquals(
+            "https://www.google.com/url?q=https://example.com/article&sa=D",
+            UrlProcessor.findFirstValidUrl("Read: https://www.google.com/url?q=https://example.com/article&sa=D thanks"),
+        )
+        assertEquals(
+            "https://web.archive.org/web/20250101120000/https://example.com/page?utm_source=x",
+            UrlProcessor.findFirstValidUrl("Archive: https://web.archive.org/web/20250101120000/https://example.com/page?utm_source=x."),
+        )
+    }
+
+    @Test
+    fun `findFirstValidUrl does not truncate a valid URL spanning past char 1000 and rejects over-2048 inputs`() {
+        val prosePrefix = "word ".repeat(198) // 990 chars
+        val url = "https://example.com/complete-path-past-1000-chars?id=42"
+        val combined = "$prosePrefix$url"
+        assertTrue(combined.length in 1020..2048)
+        assertEquals(url, UrlProcessor.findFirstValidUrl(combined))
+
+        val overLimit = "a".repeat(2050) + " https://example.com/never"
+        assertNull(UrlProcessor.findFirstValidUrl(overLimit))
+    }
+
+    @Test
+    fun `wayback machine URL passes end-to-end through InputValidator and GeneralTrackingCleaner`() {
+        val raw = "https://web.archive.org/web/20250101120000/https://example.com/article?utm_source=mail&id=7"
+        val validated = kotlinx.coroutines.runBlocking {
+            com.fixupxer.utils.InputValidator.validateAndSanitizeInput(raw)
+        }
+        assertEquals(raw, validated)
+        val (cleaned, _) = urlProcessor.processUrl(
+            requireNotNull(validated),
+            cleanTracking = true,
+            convertTwitter = false,
+        )
+        assertEquals(
+            "https://web.archive.org/web/20250101120000/https://example.com/article?id=7",
+            cleaned,
+        )
+    }
+
+    @Test
+    fun `prose extraction preserves query question marks, handles comma-followed hosts, and extracts single schemed URLs beside dotted prose`() {
+        assertEquals(
+            "https://example.com/search?q=why?",
+            UrlProcessor.findFirstValidUrl("Read (https://example.com/search?q=why?)"),
+        )
+        assertEquals(
+            "https://example.com/page",
+            UrlProcessor.findFirstValidUrl("Did you see https://example.com/page?"),
+        )
+        assertEquals(
+            "https://example.com",
+            UrlProcessor.findFirstValidUrl("Read https://example.com, thanks"),
+        )
+        assertEquals(
+            "https://x.com/u/status/1",
+            UrlProcessor.findFirstValidUrl("Look: https://x.com/u/status/1 via example.com"),
+        )
+        // Non-backtracking host regex handles long hyphenated label quickly
+        val longLabel = "https://" + "a".repeat(60) + "-.example.com/path:with,chars"
+        assertNull(UrlProcessor.findFirstValidUrl(longLabel))
+    }
 }

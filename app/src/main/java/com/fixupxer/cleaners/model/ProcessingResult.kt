@@ -33,4 +33,5 @@ data class ProcessingResult(
     val totalPasses: Int,
     val wasModified: Boolean = originalUrl != cleanedUrl,
     val status: PipelineStatus = PipelineStatus.COMPLETE,
+    val touchedSensitiveData: Boolean = false,
 )

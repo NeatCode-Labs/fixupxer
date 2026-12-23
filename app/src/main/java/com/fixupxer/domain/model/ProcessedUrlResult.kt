@@ -22,6 +22,7 @@ package com.fixupxer.domain.model
 
 import com.fixupxer.processing.ChangeOperation
 import com.fixupxer.processing.LeakFinding
+import com.fixupxer.utils.ProxyPlatform
 
 /**
  * Result of URL processing
@@ -35,4 +36,6 @@ data class ProcessedUrlResult(
     val leakFindings: List<LeakFinding> = emptyList(),
     val routingHost: String? = null,
     val status: com.fixupxer.processing.PipelineStatus = com.fixupxer.processing.PipelineStatus.COMPLETE,
+    val effectivePlatform: ProxyPlatform? = null,
+    val effectivePlatformEvaluated: Boolean = false,
 )

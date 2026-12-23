@@ -1,5 +1,13 @@
 # Android Test Coverage for FixupXer
 
+## v2.11.5 / 67 - Pipeline, security and reliability hardening - December 23, 2026
+
+- Full debug and release unit suites passed with 997 tests each (zero failures, errors, or skips).
+- Full cold Android 15 (API 35) instrumentation run completed 304/305 tests on `v2.11.5` (`versionCode` 67), with a single transient headless-AVD focus flake (`RootViewWithoutFocusException` in `MainActivityHistoryTest#testClearAllHistory`); isolated re-run of `MainActivityHistoryTest` passed 10/10, and the preceding full cold API 35 run on the identical functional pipeline (`1daebcb`) passed 305/305 with zero failures, errors, or skips.
+- Release lint completed with 50 warnings and zero errors. REUSE 3.3 compliance passed across 1,939/1,939 files.
+- Coverage spans embedded `https://` preservation (including Wayback Machine), uppercase-scheme and prose/fragment URL extraction, Private Link Guard phase-wide sensitivity tracking and deferred cleaner caching, zero release Logcat output, strict Google Search and `out.reddit.com` redirect unwrapping, narrowed Amazon ASIN canonicalization with regional `m.amazon.*` preservation, Custom Rules pre-transaction limits and chunked multi-part backup recovery, lossless `RuleEditorActivity` draft restoration, bounded single-pass RE2J templates, pure Kotlin Base64URL decoding, single-owner edge-to-edge WindowInsets, off-main-thread `ShareActivity` stream reading and SAF I/O, atomic immutable `ProxyRoster`/`CleanerRegistry` snapshots, Material Components 1.13.0 stable, and Jetifier disabled.
+- Zero Android permissions and 100% offline processing remain unchanged; `androidx.activity:activity-ktx` was added and unused `androidx.preference` was removed. No database schema migration was required.
+
 ## v2.11.4 / 66 - Cleaner vxTwitter and FxTwitter links - December 5, 2026
 
 - Full debug and release unit suites passed with 882 tests each. All 303 instrumentation tests passed on a cold Android 15 (API 35) emulator. There were no failures, errors or skips.

@@ -20,6 +20,8 @@ import com.fixupxer.rules.RuleTraceStatus
 import com.fixupxer.rules.RuleTraceStep
 import com.fixupxer.utils.Constants
 import com.fixupxer.utils.InputValidator
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import javax.inject.Inject
 import javax.inject.Singleton
 
@@ -42,116 +44,180 @@ class UrlProcessingOrchestrator @Inject constructor(
         val extracted = extractor.extract(validation.value)
             ?: throw IllegalArgumentException("Invalid URL format")
         val comparison = normalizer.normalize(extracted).comparisonUrl
-        val snapshot = snapshotOverride ?: if (options.customRulesEnabled) {
-            customRuleRepository.awaitSnapshot()
-        } else {
-            RuleSnapshot.EMPTY
-        }
 
-        var current = comparison
-        var builtinChanged = false
-        var domainChanged = false
-        var customChanged = false
-        val trace = mutableListOf<RuleTraceStep>()
-        val operations = mutableListOf<ChangeOperation>()
         val cacheKeys = mutableListOf<String>()
-        val seen = mutableSetOf<String>()
-        var status = PipelineStatus.COMPLETE
+        val pendingCacheWrites = mutableListOf<CleanerService.PendingCacheWrite>()
 
-        for (hop in 0..Constants.MAX_PIPELINE_REENTRIES) {
-            val cycleKey = normalizer.normalize(current).cycleKey
-            if (!seen.add(cycleKey)) {
-                addSystemTrace(trace, RuleTraceStatus.CYCLE, current, "Redirect cycle detected")
-                status = PipelineStatus.CYCLE
-                break
-            }
-            if (hop >= Constants.MAX_PIPELINE_REENTRIES) {
-                addSystemTrace(trace, RuleTraceStatus.HOP_LIMIT, current, "Redirect hop limit reached")
-                status = PipelineStatus.HOP_LIMIT
-                break
-            }
-
-            val pre = ruleEngine.applyPhase(
-                current,
-                RulePhase.PRE_CLEAN,
-                options.profile,
-                snapshot,
-                options.traceEnabled
-            )
-            current = pre.url
-            if (pre.invalidOutput) status = PipelineStatus.INVALID_RESULT
-            customChanged = customChanged || pre.changed
-            trace.addBounded(pre.trace)
-            operations.addCustomRuleOperation(pre.changed)
-            if (pre.redirectRequested) continue
-
-            if (options.cleanTracking) {
-                val cleaningResult = if (options.useCache) {
-                    cacheKeys += current
-                    cleanerService.deepCleanWithDetails(current)
-                } else {
-                    cleanerService.deepCleanWithDetailsWithoutCache(current)
-                }
-                builtinChanged = builtinChanged || cleaningResult.cleanedUrl != current
-                operations.addOperationsBounded(cleaningResult.operations)
-                current = cleaningResult.cleanedUrl
-                if (cleaningResult.status != PipelineStatus.COMPLETE) status = cleaningResult.status
-            }
-
-            val post = ruleEngine.applyPhase(
-                current,
-                RulePhase.POST_CLEAN,
-                options.profile,
-                snapshot,
-                options.traceEnabled
-            )
-            current = post.url
-            if (post.invalidOutput) status = PipelineStatus.INVALID_RESULT
-            customChanged = customChanged || post.changed
-            trace.addBounded(post.trace)
-            operations.addCustomRuleOperation(post.changed)
-            if (post.redirectRequested) continue
-
-            val beforeConversion = current
-            val routingHost = UrlNormalizer.extractAsciiHost(beforeConversion)
-            val converted = if (options.profile == ProcessingProfile.BROWSER) {
-                val conversion = options.browserFrontends?.convert(current)
-                if (conversion != null && conversion.status != PipelineStatus.COMPLETE) status = conversion.status
-                conversion?.url ?: current
+        try {
+            val snapshot = snapshotOverride ?: if (options.customRulesEnabled) {
+                customRuleRepository.awaitSnapshot()
             } else {
-                domainConversionService.convert(current, options.convertDomains, options.proxySelections)
+                RuleSnapshot.EMPTY
             }
-            domainChanged = domainChanged || converted != current
-            if (converted != beforeConversion) {
-                operations.addOperationBounded(
-                    ChangeOperation(
-                        type = ChangeOperationType.HOST_CONVERTED,
-                        source = "Conversion",
-                        fromHost = UrlNormalizer.extractAsciiHost(beforeConversion),
-                        toHost = UrlNormalizer.extractAsciiHost(converted)
+
+            var current = comparison
+            var builtinChanged = false
+            var domainChanged = false
+            var customChanged = false
+            var touchedSensitiveData = LinkLeakAnalyzer.analyze(comparison).isNotEmpty()
+            var effectivePlatform: com.fixupxer.utils.ProxyPlatform? = null
+            val trace = mutableListOf<RuleTraceStep>()
+            val operations = mutableListOf<ChangeOperation>()
+            val seen = mutableSetOf<String>()
+            var status = PipelineStatus.COMPLETE
+
+            for (hop in 0..Constants.MAX_PIPELINE_REENTRIES) {
+                currentCoroutineContext().ensureActive()
+                val cycleKey = normalizer.normalize(current).cycleKey
+                if (!seen.add(cycleKey)) {
+                    addSystemTrace(trace, RuleTraceStatus.CYCLE, current, "Redirect cycle detected")
+                    status = PipelineStatus.CYCLE
+                    break
+                }
+                if (hop >= Constants.MAX_PIPELINE_REENTRIES) {
+                    addSystemTrace(trace, RuleTraceStatus.HOP_LIMIT, current, "Redirect hop limit reached")
+                    status = PipelineStatus.HOP_LIMIT
+                    break
+                }
+
+                val pre = ruleEngine.applyPhase(
+                    current,
+                    RulePhase.PRE_CLEAN,
+                    options.profile,
+                    snapshot,
+                    options.traceEnabled
+                )
+                current = pre.url
+                touchedSensitiveData = touchedSensitiveData || pre.touchedSensitiveData
+                if (pre.invalidOutput) status = PipelineStatus.INVALID_RESULT
+                customChanged = customChanged || pre.changed
+                trace.addBounded(pre.trace)
+                operations.addCustomRuleOperation(pre.changed)
+                if (pre.redirectRequested) continue
+
+                if (options.cleanTracking) {
+                    // Track keys entering cleanerService and defer cache writes until the
+                    // entire pipeline finishes cleanly with no leaks or errors.
+                    cacheKeys += current
+                    val deferred = cleanerService.deepCleanWithDeferredCache(
+                        url = current,
+                        allowCacheRead = options.useCache && !touchedSensitiveData
                     )
+                    val cleaningResult = deferred.result
+                    if (options.useCache && !touchedSensitiveData) {
+                        deferred.pendingCacheWrite?.let { pendingCacheWrites += it }
+                    }
+                    builtinChanged = builtinChanged || cleaningResult.cleanedUrl != current
+                    touchedSensitiveData = touchedSensitiveData ||
+                        cleaningResult.touchedSensitiveData ||
+                        (cleaningResult.cleanedUrl != current &&
+                            LinkLeakAnalyzer.analyze(cleaningResult.cleanedUrl).isNotEmpty())
+                    operations.addOperationsBounded(cleaningResult.operations)
+                    current = cleaningResult.cleanedUrl
+                    if (cleaningResult.status != PipelineStatus.COMPLETE) status = cleaningResult.status
+                }
+
+                val post = ruleEngine.applyPhase(
+                    current,
+                    RulePhase.POST_CLEAN,
+                    options.profile,
+                    snapshot,
+                    options.traceEnabled
+                )
+                current = post.url
+                touchedSensitiveData = touchedSensitiveData || post.touchedSensitiveData
+                if (post.invalidOutput) status = PipelineStatus.INVALID_RESULT
+                customChanged = customChanged || post.changed
+                trace.addBounded(post.trace)
+                operations.addCustomRuleOperation(post.changed)
+                if (post.redirectRequested) continue
+
+                val beforeConversion = current
+                val routingHost = UrlNormalizer.extractAsciiHost(beforeConversion)
+                effectivePlatform = PlatformDomainConverter.detectPlatform(beforeConversion)
+                val converted = if (options.profile == ProcessingProfile.BROWSER) {
+                    val conversion = options.browserFrontends?.convert(current)
+                    if (conversion != null && conversion.status != PipelineStatus.COMPLETE) status = conversion.status
+                    conversion?.url ?: current
+                } else {
+                    val convertEnabled = options.platformConversionToggles?.let { toggles ->
+                        effectivePlatform?.let { toggles[it] } ?: options.convertDomains
+                    } ?: options.convertDomains
+                    domainConversionService.convert(current, convertEnabled, options.proxySelections)
+                }
+                domainChanged = domainChanged || converted != current
+                if (converted != beforeConversion) {
+                    if (LinkLeakAnalyzer.analyze(converted).isNotEmpty()) {
+                        touchedSensitiveData = true
+                    }
+                    operations.addOperationBounded(
+                        ChangeOperation(
+                            type = ChangeOperationType.HOST_CONVERTED,
+                            source = "Conversion",
+                            fromHost = UrlNormalizer.extractAsciiHost(beforeConversion),
+                            toHost = UrlNormalizer.extractAsciiHost(converted)
+                        )
+                    )
+                }
+                current = converted
+
+                val final = ruleEngine.applyPhase(
+                    current,
+                    RulePhase.POST_CONVERSION,
+                    options.profile,
+                    snapshot,
+                    options.traceEnabled
+                )
+                current = final.url
+                touchedSensitiveData = touchedSensitiveData || final.touchedSensitiveData
+                if (final.invalidOutput) status = PipelineStatus.INVALID_RESULT
+                customChanged = customChanged || final.changed
+                trace.addBounded(final.trace)
+                operations.addCustomRuleOperation(final.changed)
+                if (final.redirectRequested) continue
+                if (!normalizer.isValidHttpUrl(current)) status = PipelineStatus.INVALID_RESULT
+                if (options.browserFrontends?.roster?.revision?.let { it != com.fixupxer.utils.ProxyRoster.revision } == true) {
+                    status = PipelineStatus.STALE_CONFIGURATION
+                }
+                if (LinkLeakAnalyzer.analyze(current).isNotEmpty()) {
+                    touchedSensitiveData = true
+                }
+                finalizeCacheState(
+                    useCache = options.useCache,
+                    status = status,
+                    touchedSensitiveData = touchedSensitiveData,
+                    evictionKeys = cacheKeys + comparison + rawInput,
+                    pendingCacheWrites = pendingCacheWrites,
+                )
+
+                return PipelineProcessingResult(
+                    originalUrl = comparison,
+                    url = current,
+                    wasAlreadyClean = current == comparison,
+                    builtinChanged = builtinChanged,
+                    domainConverted = domainChanged,
+                    customRuleChanged = customChanged,
+                    rulesRevision = snapshot.revision,
+                    trace = trace,
+                    operations = operations.toList(),
+                    cleanerCacheKeys = cacheKeys.toList(),
+                    routingHost = routingHost,
+                    status = status,
+                    touchedSensitiveData = touchedSensitiveData,
+                    effectivePlatform = effectivePlatform,
                 )
             }
-            current = converted
 
-            val final = ruleEngine.applyPhase(
-                current,
-                RulePhase.POST_CONVERSION,
-                options.profile,
-                snapshot,
-                options.traceEnabled
-            )
-            current = final.url
-            if (final.invalidOutput) status = PipelineStatus.INVALID_RESULT
-            customChanged = customChanged || final.changed
-            trace.addBounded(final.trace)
-            operations.addCustomRuleOperation(final.changed)
-            if (final.redirectRequested) continue
-            if (!normalizer.isValidHttpUrl(current)) status = PipelineStatus.INVALID_RESULT
-            if (options.browserFrontends?.roster?.revision?.let { it != com.fixupxer.utils.ProxyRoster.revision } == true) {
-                status = PipelineStatus.STALE_CONFIGURATION
+            if (LinkLeakAnalyzer.analyze(current).isNotEmpty()) {
+                touchedSensitiveData = true
             }
-
+            finalizeCacheState(
+                useCache = options.useCache,
+                status = status,
+                touchedSensitiveData = touchedSensitiveData,
+                evictionKeys = cacheKeys + comparison + rawInput,
+                pendingCacheWrites = pendingCacheWrites,
+            )
             return PipelineProcessingResult(
                 originalUrl = comparison,
                 url = current,
@@ -163,29 +229,36 @@ class UrlProcessingOrchestrator @Inject constructor(
                 trace = trace,
                 operations = operations.toList(),
                 cleanerCacheKeys = cacheKeys.toList(),
-                routingHost = routingHost,
                 status = status,
+                touchedSensitiveData = touchedSensitiveData,
+                effectivePlatform = effectivePlatform,
             )
+        } catch (t: Throwable) {
+            (cacheKeys + comparison + rawInput).distinct().forEach(cleanerService::evictFromCache)
+            throw t
         }
-
-        return PipelineProcessingResult(
-            originalUrl = comparison,
-            url = current,
-            wasAlreadyClean = current == comparison,
-            builtinChanged = builtinChanged,
-            domainConverted = domainChanged,
-            customRuleChanged = customChanged,
-            rulesRevision = snapshot.revision,
-            trace = trace,
-            operations = operations.toList(),
-            cleanerCacheKeys = cacheKeys.toList(),
-            status = status,
-        )
     }
 
     /** Removes a prior cleaner-cache entry when later pipeline stages reveal a leak. */
     fun evictFromCleanerCache(url: String) {
         cleanerService.evictFromCache(url)
+    }
+
+    private suspend fun finalizeCacheState(
+        useCache: Boolean,
+        status: PipelineStatus,
+        touchedSensitiveData: Boolean,
+        evictionKeys: List<String>,
+        pendingCacheWrites: List<CleanerService.PendingCacheWrite>,
+    ) {
+        currentCoroutineContext().ensureActive()
+        if (status == PipelineStatus.COMPLETE && !touchedSensitiveData) {
+            if (useCache && pendingCacheWrites.isNotEmpty()) {
+                cleanerService.commitCacheWrites(pendingCacheWrites)
+            }
+        } else {
+            evictionKeys.distinct().forEach(cleanerService::evictFromCache)
+        }
     }
 
     private fun MutableList<RuleTraceStep>.addBounded(steps: List<RuleTraceStep>) {

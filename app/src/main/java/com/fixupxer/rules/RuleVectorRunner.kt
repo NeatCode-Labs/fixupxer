@@ -56,17 +56,24 @@ class RuleVectorRunner @Inject constructor(
 
         return RuleVectorRunResult(
             executable.testVectors.map { vector ->
-                val output = engine.applyPhase(
+                val engineResult = engine.applyPhase(
                     url = vector.input,
                     phase = executable.phase,
                     profile = profile,
                     snapshot = snapshot,
                     traceEnabled = true
-                ).url
+                )
+                val hasError = engineResult.invalidOutput ||
+                    engineResult.trace.any {
+                        it.status == RuleTraceStatus.INVALID_OUTPUT ||
+                            it.status == RuleTraceStatus.INVALID_RULE ||
+                            it.status == RuleTraceStatus.CYCLE ||
+                            it.status == RuleTraceStatus.HOP_LIMIT
+                    }
                 RuleVectorResult(
                     vector = vector,
-                    output = output,
-                    passed = output == vector.expected
+                    output = engineResult.url,
+                    passed = !hasError && engineResult.url == vector.expected
                 )
             }
         )

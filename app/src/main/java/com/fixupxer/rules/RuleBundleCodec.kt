@@ -31,12 +31,17 @@ class RuleBundleCodec @Inject constructor() {
         const val SCHEMA_VERSION = 1
     }
 
-    fun encodeBundle(rules: List<CustomUrlRule>): String = JSONObject()
+    fun encodeBundle(rules: List<CustomUrlRule>): String =
+        buildBundleJson(rules).toString(2)
+
+    fun encodeBundleCompact(rules: List<CustomUrlRule>): String =
+        buildBundleJson(rules).toString()
+
+    private fun buildBundleJson(rules: List<CustomUrlRule>): JSONObject = JSONObject()
         .put("format", FORMAT_ID)
         .put("schemaVersion", SCHEMA_VERSION)
         .put("appVersion", BuildConfig.VERSION_NAME)
         .put("rules", JSONArray().apply { rules.forEach { put(encodeRule(it)) } })
-        .toString(2)
 
     fun decodeBundle(json: String): RuleBundle {
         val root = JSONObject(json)
@@ -111,6 +116,20 @@ class RuleBundleCodec @Inject constructor() {
             updatedAt = entity.updatedAt
         )
     }
+
+    fun encodeScopes(scopes: List<RuleScope>): String =
+        JSONArray().apply { scopes.forEach { put(encodeScope(it)) } }.toString()
+
+    fun decodeScopes(json: String): List<RuleScope> {
+        val array = JSONArray(json)
+        return buildList {
+            for (i in 0 until array.length()) add(decodeScope(array.getJSONObject(i)))
+        }
+    }
+
+    fun encodeActionJson(action: RuleAction): String = encodeAction(action).toString()
+
+    fun decodeActionJson(json: String): RuleAction = decodeAction(JSONObject(json))
 
     private fun encodeRule(rule: CustomUrlRule): JSONObject = JSONObject()
         .put("id", rule.id)

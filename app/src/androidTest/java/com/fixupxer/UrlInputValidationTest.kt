@@ -35,15 +35,23 @@ import androidx.test.ext.junit.runners.AndroidJUnit4
 import com.fixupxer.MainActivity
 import org.hamcrest.CoreMatchers.containsString
 import org.hamcrest.CoreMatchers.not
+import org.junit.After
 import org.junit.Test
 import org.junit.runner.RunWith
 import kotlinx.coroutines.runBlocking
 @Smoke
 @RunWith(AndroidJUnit4::class)
 class UrlInputValidationTest {
-    private fun launchMainActivity() {
-        ActivityScenario.launch(MainActivity::class.java)
+    private val activeScenarios = mutableListOf<ActivityScenario<*>>()
+
+    @After
+    fun tearDown() {
+        activeScenarios.forEach { runCatching { it.close() } }
+        activeScenarios.clear()
     }
+
+    private fun launchMainActivity(): ActivityScenario<MainActivity> =
+        ActivityScenario.launch(MainActivity::class.java).also { activeScenarios.add(it) }
 
 
     @Test

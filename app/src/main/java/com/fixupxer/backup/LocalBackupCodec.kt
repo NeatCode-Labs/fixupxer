@@ -54,29 +54,48 @@ class LocalBackupCodec @Inject constructor(
     }
 
     fun encode(settings: SettingsSnapshot, rulesJson: String): String {
-        SettingsSnapshotValidator.validate(settings)
-        val rulesObject = JSONObject(rulesJson)
-        require(rulesObject.getString("format") == RuleBundleCodec.FORMAT_ID) {
-            "Invalid embedded rule bundle"
-        }
-        val encoded = JSONObject()
-            .put("format", FORMAT_ID)
-            .put("schemaVersion", SCHEMA_VERSION)
-            .put("appVersion", BuildConfig.VERSION_NAME)
-            .put("exportedAt", System.currentTimeMillis())
-            .put("settings", encodeSettings(settings))
-            .put("customRules", rulesObject)
-            .toString(2)
+        val encoded = buildBackupJson(settings, rulesJson).toString(2)
         require(encoded.toByteArray(Charsets.UTF_8).size <= Constants.MAX_LOCAL_BACKUP_BYTES) {
             "Backup is too large to export"
         }
         return encoded
     }
 
+    /**
+     * Compact encoding for internal rollback snapshots without the public export size cap,
+     * ensuring pre-restore states (>200 rules or <=200 rules >1 MiB) remain recoverable.
+     */
+    fun encodeForRecovery(settings: SettingsSnapshot, rulesJson: String): String =
+        buildBackupJson(settings, rulesJson).toString()
+
     fun decode(json: String): LocalBackupBundle {
         require(json.toByteArray(Charsets.UTF_8).size <= Constants.MAX_LOCAL_BACKUP_BYTES) {
             "Backup file is too large"
         }
+        return decodeUnbounded(json)
+    }
+
+    /**
+     * Decodes an internal rollback snapshot without the public import size cap.
+     */
+    fun decodeForRecovery(json: String): LocalBackupBundle = decodeUnbounded(json)
+
+    private fun buildBackupJson(settings: SettingsSnapshot, rulesJson: String): JSONObject {
+        SettingsSnapshotValidator.validate(settings)
+        val rulesObject = JSONObject(rulesJson)
+        require(rulesObject.getString("format") == RuleBundleCodec.FORMAT_ID) {
+            "Invalid embedded rule bundle"
+        }
+        return JSONObject()
+            .put("format", FORMAT_ID)
+            .put("schemaVersion", SCHEMA_VERSION)
+            .put("appVersion", BuildConfig.VERSION_NAME)
+            .put("exportedAt", System.currentTimeMillis())
+            .put("settings", encodeSettings(settings))
+            .put("customRules", rulesObject)
+    }
+
+    private fun decodeUnbounded(json: String): LocalBackupBundle {
         val root = JSONObject(json)
         require(root.getString("format") == FORMAT_ID) { "Unsupported backup format" }
         val schemaVersion = root.getInt("schemaVersion")

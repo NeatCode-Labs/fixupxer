@@ -14,11 +14,6 @@ package com.fixupxer.rules
 import com.fixupxer.processing.ProcessingProfile
 import com.fixupxer.processing.UrlNormalizer
 import com.fixupxer.utils.Constants
-import java.io.ByteArrayOutputStream
-import java.net.URLDecoder
-import java.nio.ByteBuffer
-import java.nio.charset.CodingErrorAction
-import java.nio.charset.StandardCharsets
 import javax.inject.Inject
 import javax.inject.Singleton
 
@@ -85,22 +80,28 @@ class RuleExampleInference @Inject constructor(
         return inferRemovedParameters(parsedBefore, parsedDesired)
     }
 
+    private val redirectDecodePriority = listOf(
+        RedirectDecodeMode.NONE,
+        RedirectDecodeMode.PERCENT_ONCE,
+        RedirectDecodeMode.FORM_ONCE,
+        RedirectDecodeMode.BASE64URL,
+    )
+
     private fun inferRedirect(
         before: com.fixupxer.processing.NormalizedUrl,
         desired: String
     ): RuleExampleInferenceResult? {
+        // Within a single parameter, prefer the simplest matching decode mode
+        // (NONE -> PERCENT_ONCE -> FORM_ONCE -> BASE64URL). Multiple distinct
+        // matching parameters remain ambiguous (MULTIPLE_REDIRECT_CANDIDATES).
         val candidates = firstValuesByDecodedName(before.rawQuery)
-            .flatMap { (name, rawValue) ->
-                RedirectDecodeMode.entries.mapNotNull { mode ->
-                    val decoded = decodeRedirectValue(rawValue, mode) ?: return@mapNotNull null
-                    if (decoded == desired && isValidRedirectUrl(decoded)) {
-                        name to mode
-                    } else {
-                        null
-                    }
+            .mapNotNull { (name, rawValue) ->
+                val winningMode = redirectDecodePriority.firstOrNull { mode ->
+                    val decoded = decodeRedirectValue(rawValue, mode) ?: return@firstOrNull false
+                    decoded == desired && isValidRedirectUrl(decoded)
                 }
+                winningMode?.let { name to it }
             }
-            .distinct()
 
         return when (candidates.size) {
             0 -> null
@@ -192,7 +193,7 @@ class RuleExampleInference @Inject constructor(
     ): RuleExampleInferenceResult.Inferred = RuleExampleInferenceResult.Inferred(
         action = action,
         draft = CustomUrlRule(
-            name = before.asciiHost,
+            name = RuleRedirectCodec.truncateRuleName(before.asciiHost),
             enabled = false,
             phase = RulePhase.PRE_CLEAN,
             contexts = setOf(ProcessingProfile.MAIN),
@@ -257,98 +258,19 @@ class RuleExampleInference @Inject constructor(
 
     private fun decodeRedirectValue(value: String, mode: RedirectDecodeMode): String? = when (mode) {
         RedirectDecodeMode.NONE -> value
-        RedirectDecodeMode.PERCENT_ONCE -> strictPercentDecode(value)
-        RedirectDecodeMode.FORM_ONCE -> runCatching {
-            URLDecoder.decode(value, StandardCharsets.UTF_8.name())
-        }.getOrNull()
-        RedirectDecodeMode.BASE64URL -> decodeBase64Url(value)
+        RedirectDecodeMode.PERCENT_ONCE -> RuleRedirectCodec.strictPercentDecode(value)
+        RedirectDecodeMode.FORM_ONCE -> RuleRedirectCodec.strictFormDecode(value)
+        RedirectDecodeMode.BASE64URL -> RuleRedirectCodec.decodeBase64Url(value)
     }
 
     private fun isValidRedirectUrl(value: String): Boolean =
         normalizer.isValidHttpUrl(value) && !hasMalformedPercent(value)
 
-    private fun strictPercentDecode(value: String): String? = runCatching {
-        val output = ByteArrayOutputStream(value.length)
-        var index = 0
-        while (index < value.length) {
-            if (value[index] == '%') {
-                require(index + 2 < value.length)
-                output.write(value.substring(index + 1, index + 3).toInt(16))
-                index += 3
-            } else {
-                output.write(value[index].toString().toByteArray(StandardCharsets.UTF_8))
-                index++
-            }
-        }
-        decodeUtf8(output.toByteArray())
-    }.getOrNull()
+    private fun strictPercentDecode(value: String): String? =
+        RuleRedirectCodec.strictPercentDecode(value)
 
-    private fun decodeBase64Url(value: String): String? = runCatching {
-        val paddingStart = value.indexOf('=')
-        val core = if (paddingStart >= 0) {
-            require(value.substring(paddingStart).all { it == '=' })
-            value.substring(0, paddingStart)
-        } else {
-            value
-        }
-        val paddingCount = if (paddingStart >= 0) value.length - paddingStart else 0
-        require(paddingCount <= 2 && core.length % 4 != 1)
-        if (paddingCount > 0) {
-            require(value.length % 4 == 0)
-            require(
-                (core.length % 4 == 2 && paddingCount == 2) ||
-                    (core.length % 4 == 3 && paddingCount == 1)
-            )
-        }
-
-        val output = ByteArrayOutputStream((core.length * 3) / 4)
-        var index = 0
-        while (index < core.length) {
-            val remaining = core.length - index
-            require(remaining >= 2)
-            val first = base64UrlValue(core[index++])
-            val second = base64UrlValue(core[index++])
-            output.write((first shl 2) or (second shr 4))
-            if (remaining >= 3) {
-                val third = base64UrlValue(core[index++])
-                output.write(((second and 0x0f) shl 4) or (third shr 2))
-                if (remaining >= 4) {
-                    val fourth = base64UrlValue(core[index++])
-                    output.write(((third and 0x03) shl 6) or fourth)
-                }
-            }
-        }
-        decodeUtf8(output.toByteArray())
-    }.getOrNull()
-
-    private fun base64UrlValue(character: Char): Int = when (character) {
-        in 'A'..'Z' -> character - 'A'
-        in 'a'..'z' -> character - 'a' + 26
-        in '0'..'9' -> character - '0' + 52
-        '-' -> 62
-        '_' -> 63
-        else -> throw IllegalArgumentException("Invalid Base64 URL character")
-    }
-
-    private fun decodeUtf8(bytes: ByteArray): String =
-        StandardCharsets.UTF_8.newDecoder()
-            .onMalformedInput(CodingErrorAction.REPORT)
-            .onUnmappableCharacter(CodingErrorAction.REPORT)
-            .decode(ByteBuffer.wrap(bytes))
-            .toString()
-
-    private fun hasMalformedPercent(value: String): Boolean {
-        var index = value.indexOf('%')
-        while (index >= 0) {
-            if (index + 2 >= value.length ||
-                value.substring(index + 1, index + 3).toIntOrNull(16) == null
-            ) {
-                return true
-            }
-            index = value.indexOf('%', index + 3)
-        }
-        return false
-    }
+    private fun hasMalformedPercent(value: String): Boolean =
+        !RuleRedirectCodec.hasValidPercentEscapes(value)
 
     private fun reject(reason: RuleExampleInferenceRejectionReason) =
         RuleExampleInferenceResult.Rejected(reason)

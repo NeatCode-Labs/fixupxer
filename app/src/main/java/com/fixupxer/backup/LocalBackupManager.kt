@@ -15,6 +15,7 @@ import android.content.Context
 import com.fixupxer.PreferencesManager
 import com.fixupxer.domain.repository.HistoryRepository
 import com.fixupxer.rules.CustomRuleRepository
+import com.fixupxer.rules.CustomUrlRule
 import com.fixupxer.rules.ImportMode
 import com.fixupxer.rules.RuleBundleCodec
 import com.fixupxer.utils.BrowserModeUtils
@@ -55,7 +56,7 @@ class LocalBackupManager @Inject constructor(
     private data class RestoreRollbackSnapshot(
         val settings: SettingsSnapshot,
         val pendingLegacyHistoryLimit: Int?,
-        val rulesJson: String,
+        val rules: List<CustomUrlRule>,
         val aliasEnabled: Boolean,
     )
 
@@ -151,14 +152,17 @@ class LocalBackupManager @Inject constructor(
     }
 
     private suspend fun applyBundle(bundle: LocalBackupBundle) {
+        val currentAliasEnabled = BrowserModeUtils.readBrowserAliasEnabledOrNull(context)
+            ?: throw IllegalStateException("Could not read current browser alias state")
+        val currentRules = customRuleRepository.getRules()
         val rollback = RestoreRollbackSnapshot(
             settings = preferencesManager.exportSettingsSnapshot(),
             pendingLegacyHistoryLimit = preferencesManager.getPendingLegacyHistoryLimit(),
-            rulesJson = ruleBundleCodec.encodeBundle(customRuleRepository.getRules()),
-            aliasEnabled = BrowserModeUtils.isBrowserAliasEnabled(context),
+            rules = currentRules,
+            aliasEnabled = currentAliasEnabled,
         )
         val incomingRulesJson = ruleBundleCodec.encodeBundle(bundle.rules.rules)
-        writeRollbackSnapshot(rollback)
+        writeAndVerifyRollbackSnapshot(rollback)
 
         try {
             val prefsApplied = preferencesManager.replaceSettingsSnapshot(bundle.settings)
@@ -169,7 +173,7 @@ class LocalBackupManager @Inject constructor(
             check(BrowserModeUtils.setBrowserAliasEnabled(context, bundle.settings.browserEnabled)) {
                 "Browser alias update failed"
             }
-            check(BrowserModeUtils.isBrowserAliasEnabled(context) == bundle.settings.browserEnabled) {
+            check(BrowserModeUtils.readBrowserAliasEnabledOrNull(context) == bundle.settings.browserEnabled) {
                 "Browser alias state verification failed"
             }
             // URL history itself is not restored. Trimming retained local entries is the
@@ -187,7 +191,7 @@ class LocalBackupManager @Inject constructor(
                 rollback.settings,
                 rollback.pendingLegacyHistoryLimit,
             )
-            val rulesRestored = rollbackRules(rollback.rulesJson)
+            val rulesRestored = rollbackRules(rollback.rules)
             val aliasRestored = rollbackAlias(rollback.aliasEnabled)
             if (settingsRestored && rulesRestored && aliasRestored) {
                 clearRollbackSnapshotBestEffort()
@@ -212,16 +216,16 @@ class LocalBackupManager @Inject constructor(
         return legacyRestored
     }
 
-    private suspend fun rollbackRules(rulesJson: String): Boolean =
+    private suspend fun rollbackRules(rules: List<CustomUrlRule>): Boolean =
         runCatching {
-            customRuleRepository.importBundle(rulesJson, ImportMode.REPLACE_ALL)
+            customRuleRepository.replaceRulesForRecovery(rules)
         }.onFailure {
             Timber.e(it, "Rules rollback failed after restore error")
         }.isSuccess
 
     private fun rollbackAlias(enabled: Boolean): Boolean {
         val restored = BrowserModeUtils.setBrowserAliasEnabled(context, enabled) &&
-            BrowserModeUtils.isBrowserAliasEnabled(context) == enabled
+            BrowserModeUtils.readBrowserAliasEnabledOrNull(context) == enabled
         if (!restored) {
             Timber.e("Browser alias rollback failed after restore error")
         }
@@ -235,7 +239,7 @@ class LocalBackupManager @Inject constructor(
             rollback.settings,
             rollback.pendingLegacyHistoryLimit,
         )
-        val rulesRecovered = rollbackRules(rollback.rulesJson)
+        val rulesRecovered = rollbackRules(rollback.rules)
         val aliasRecovered = rollbackAlias(rollback.aliasEnabled)
         check(settingsRecovered && rulesRecovered && aliasRecovered) {
             "Interrupted restore rollback could not recover all persistent state"
@@ -245,11 +249,26 @@ class LocalBackupManager @Inject constructor(
         )
     }
 
+    private fun writeAndVerifyRollbackSnapshot(rollback: RestoreRollbackSnapshot) {
+        writeRollbackSnapshot(rollback)
+        try {
+            val verified = readRollbackSnapshot()
+            check(verified.rules.size == rollback.rules.size) {
+                "Restore rollback snapshot rule count mismatch"
+            }
+            customRuleRepository.validateRulesForRecovery(verified.rules)
+        } catch (error: Throwable) {
+            clearRollbackSnapshotBestEffort()
+            throw error
+        }
+    }
+
     private fun writeRollbackSnapshot(rollback: RestoreRollbackSnapshot) {
         check(!rollbackFile.exists()) { "An interrupted restore is already pending recovery" }
         rollbackTempFile.delete()
 
-        val backupJson = backupCodec.encode(rollback.settings, rollback.rulesJson)
+        val compactRulesJson = ruleBundleCodec.encodeBundleCompact(rollback.rules)
+        val backupJson = backupCodec.encodeForRecovery(rollback.settings, compactRulesJson)
         val encoded = JSONObject()
             .put("format", Constants.RESTORE_ROLLBACK_FORMAT)
             .put("schemaVersion", Constants.RESTORE_ROLLBACK_SCHEMA_VERSION)
@@ -283,10 +302,7 @@ class LocalBackupManager @Inject constructor(
         require(root.getInt("schemaVersion") == Constants.RESTORE_ROLLBACK_SCHEMA_VERSION) {
             "Unsupported restore rollback schema"
         }
-        val backup = backupCodec.decode(root.getJSONObject("backup").toString())
-        require(backup.rules.rules.size <= Constants.MAX_CUSTOM_RULES) {
-            "Too many custom rules in restore rollback"
-        }
+        val backup = backupCodec.decodeForRecovery(root.getJSONObject("backup").toString())
         SettingsSnapshotValidator.validate(
             backup.settings,
             ownPackageName = context.packageName,
@@ -306,7 +322,7 @@ class LocalBackupManager @Inject constructor(
         return RestoreRollbackSnapshot(
             settings = backup.settings,
             pendingLegacyHistoryLimit = pendingLegacyHistoryLimit,
-            rulesJson = ruleBundleCodec.encodeBundle(backup.rules.rules),
+            rules = backup.rules.rules,
             aliasEnabled = root.getBoolean("browserAliasEnabled"),
         )
     }

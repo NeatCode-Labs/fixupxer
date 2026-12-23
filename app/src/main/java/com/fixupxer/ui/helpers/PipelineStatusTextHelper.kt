@@ -21,5 +21,6 @@ object PipelineStatusTextHelper {
         PipelineStatus.CYCLE -> R.string.pipeline_status_cycle
         PipelineStatus.HOP_LIMIT -> R.string.pipeline_status_hop_limit
         PipelineStatus.STALE_CONFIGURATION -> R.string.pipeline_status_stale_configuration
+        PipelineStatus.CLEANER_ERROR -> R.string.pipeline_status_cleaner_error
     }
 }

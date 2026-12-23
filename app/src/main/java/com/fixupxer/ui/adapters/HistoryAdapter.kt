@@ -20,7 +20,6 @@
 
 package com.fixupxer.ui.adapters
 
-import android.content.Intent
 import android.view.LayoutInflater
 import android.view.View
 import android.view.ViewGroup
@@ -102,12 +101,11 @@ class HistoryAdapter(
                 
                 // Share button
                 buttonShare.setOnClickListener {
-                    val shareIntent = Intent().apply {
-                        action = Intent.ACTION_SEND
-                        putExtra(Intent.EXTRA_TEXT, item.cleanedUrl)
-                        type = "text/plain"
-                    }
-                    binding.root.context.startActivity(Intent.createChooser(shareIntent, binding.root.context.getString(R.string.share_via)))
+                    UrlActionHelper.shareUrl(
+                        snackbarAnchor,
+                        binding.root.context,
+                        item.cleanedUrl,
+                    )
                 }
 
                 buttonDelete.setOnClickListener {

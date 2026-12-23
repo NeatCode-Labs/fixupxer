@@ -119,4 +119,21 @@ class UrlDiffHelperTest {
         UrlDiffHelper.applyStrikesInPlace(editable, "")
         assertTrue(struckParts(editable).isEmpty())
     }
+
+    @Test
+    fun `fragment before question mark is never struck as a removed query parameter`() {
+        val original = "https://example.com/p#section?not_query=1&other=2"
+        val cleaned = "https://example.com/p#section?not_query=1&other=2"
+
+        assertTrue(struckParts(UrlDiffHelper.strikeRemovedParams(original, cleaned)).isEmpty())
+        assertTrue(struckParts(UrlDiffHelper.strikeRemovedParams(original, "https://example.com/p")).isEmpty())
+
+        // Cleaned URL containing '#' before '?' must not mask a genuinely removed query param.
+        val origWithQuery = "https://example.com/p?utm_source=x#tail?utm_source=x"
+        val cleanedNoQuery = "https://example.com/p#tail?utm_source=x"
+        assertEquals(
+            listOf("?utm_source=x"),
+            struckParts(UrlDiffHelper.strikeRemovedParams(origWithQuery, cleanedNoQuery)),
+        )
+    }
 }

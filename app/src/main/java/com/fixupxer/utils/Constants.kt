@@ -199,6 +199,11 @@ object Constants {
     const val MAX_TRACE_STEPS = 1000
     const val MAX_CHANGE_OPERATIONS = 20
     const val MAX_RULE_BUNDLE_BYTES = 1_048_576
+    const val MAX_SINGLE_RULE_ROW_BYTES = 524_288
+    const val MAX_RECOVERY_SINGLE_FILE_BYTES = 67_108_864
+    const val MAX_RECOVERY_RULE_BUNDLE_BYTES = 134_217_728
+    const val MAX_RECOVERY_CUSTOM_RULES = 2_000
+    const val MAX_RECOVERY_CHUNKS = 200
     const val MAX_LOCAL_BACKUP_BYTES = 2_097_152
     const val RESTORE_ROLLBACK_FILE_NAME = "restore_rollback.json"
     const val RESTORE_ROLLBACK_FORMAT = "fixupxer-restore-rollback"

@@ -23,7 +23,6 @@ package com.fixupxer.cleaners.impl
 import com.fixupxer.cleaners.CleanerCategory
 import com.fixupxer.cleaners.UrlCleaner
 import com.fixupxer.processing.UrlNormalizer
-import java.net.URLDecoder
 
 /**
  * Cleaner for Google Search URLs - comprehensive tracking removal and redirect extraction
@@ -41,6 +40,7 @@ object GoogleSearchCleaner : UrlCleaner {
         "google.com.au", "google.co.in", "google.com.br", "google.ru",
         "google.nl", "google.pl", "google.com.mx", "google.co.kr"
     )
+    private val exactGoogleHosts = googleDomains + googleDomains.map { "www.$it" }
     
     // Comprehensive Google tracking parameters
     // Most extensive tracking parameter list available
@@ -125,26 +125,43 @@ object GoogleSearchCleaner : UrlCleaner {
         "cr"       // Country restrict
     )
     
+    private val redirectParamNames = setOf("url", "q")
+
     override fun matches(url: String): Boolean {
-        val host = UrlNormalizer.extractAsciiHost(url)
+        val path = StrictRedirectExtractor.rawPath(url)
+        if (path == "/url" && StrictRedirectExtractor.isValidWrapperAuthority(url, exactGoogleHosts)) {
+            return true
+        }
+        val host = UrlNormalizer.extractAsciiHost(url) ?: return false
         return googleDomains.any { UrlNormalizer.hostMatchesDomain(host, it) } &&
-            rawPath(url).let { isPathSegment(it, "/url") || isPathSegment(it, "/search") }
+            isPathSegment(path, "/search")
     }
-    
+
     override fun clean(url: String): String {
         if (!matches(url)) return url
 
-        // Check if this is a redirect URL
-        if (isPathSegment(rawPath(url), "/url") && hasRawQuery(url)) {
-            // Extract the actual URL from 'url' or 'q' parameter
+        // Check if this is an exact /url redirect wrapper
+        val path = StrictRedirectExtractor.rawPath(url)
+        if (path == "/url" &&
+            StrictRedirectExtractor.isValidWrapperAuthority(url, exactGoogleHosts) &&
+            StrictRedirectExtractor.rawQuery(url) != null
+        ) {
             extractRedirectUrl(url)?.let { extractedUrl ->
                 return extractedUrl
             }
+            // If extraction failed on a signed wrapper or URI-like redirect target, keep
+            // the original URL untouched instead of stripping Google's signature params.
+            if (StrictRedirectExtractor.hasRedirectCandidateOrSignature(url, redirectParamNames)) {
+                return url
+            }
         }
         
-        // For search queries and other Google URLs, clean tracking parameters
+        // For search queries and non-redirect /url utility links, clean tracking parameters
         return cleanGoogleUrl(url)
     }
+
+    private fun isPathSegment(path: String, segment: String): Boolean =
+        path == segment || path.startsWith("$segment/")
     
     private fun cleanGoogleUrl(url: String): String {
         try {
@@ -194,52 +211,20 @@ object GoogleSearchCleaner : UrlCleaner {
         }
     }
     
-    private fun extractRedirectUrl(url: String): String? {
-        // Try to extract from 'url' parameter first, then 'q'
-        val patterns = listOf(
-            Regex("[?&]url=([^&]+)"),
-            Regex("[?&]q=([^&]+)")
-        )
-        
-        for (pattern in patterns) {
-            pattern.find(url)?.let { match ->
-                try {
-                    // Decode the URL
-                    val encodedUrl = match.groupValues[1]
-                    val decodedUrl = URLDecoder.decode(encodedUrl, "UTF-8")
-                    
-                    // Validate it's a proper URL
-                    if (decodedUrl.startsWith("http://") || decodedUrl.startsWith("https://")) {
-                        // Return the extracted URL as-is
-                        // The CleanerService will handle cleaning it with appropriate cleaners
-                        return decodedUrl
-                    }
-                } catch (e: Exception) {
-                    // Continue to next pattern
-                }
-            }
-        }
-        
-        return null
+    override fun shouldPreserveUnchanged(url: String): Boolean {
+        val path = StrictRedirectExtractor.rawPath(url)
+        return path == "/url" &&
+            StrictRedirectExtractor.isValidWrapperAuthority(url, exactGoogleHosts) &&
+            StrictRedirectExtractor.rawQuery(url) != null &&
+            extractRedirectUrl(url) == null &&
+            StrictRedirectExtractor.hasRedirectCandidateOrSignature(url, redirectParamNames)
     }
 
-    /** Segment-boundary path check: "/url" matches "/url" and "/url/…" but not "/urlfoo". */
-    private fun isPathSegment(path: String, segment: String): Boolean =
-        path == segment || path.startsWith("$segment/")
+    override fun isRedirectExtraction(originalUrl: String, cleanedUrl: String): Boolean =
+        StrictRedirectExtractor.rawPath(originalUrl) == "/url" &&
+            StrictRedirectExtractor.isValidWrapperAuthority(originalUrl, exactGoogleHosts) &&
+            extractRedirectUrl(originalUrl) == cleanedUrl
 
-    private fun rawPath(url: String): String {
-        val authorityStart = url.indexOf("://")
-            .let { if (it >= 0) it + 3 else 0 }
-        val pathStart = url.indexOfAny(charArrayOf('/', '?', '#'), authorityStart)
-        if (pathStart < 0 || url[pathStart] != '/') return ""
-        val pathEnd = url.indexOfAny(charArrayOf('?', '#'), pathStart)
-            .let { if (it >= 0) it else url.length }
-        return url.substring(pathStart, pathEnd)
-    }
-
-    private fun hasRawQuery(url: String): Boolean {
-        val queryIndex = url.indexOf('?')
-        val fragmentIndex = url.indexOf('#')
-        return queryIndex >= 0 && (fragmentIndex < 0 || queryIndex < fragmentIndex)
-    }
-} 
+    private fun extractRedirectUrl(url: String): String? =
+        StrictRedirectExtractor.extractUnambiguousTarget(url, redirectParamNames)
+}

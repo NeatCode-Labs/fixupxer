@@ -21,11 +21,8 @@ package com.fixupxer.cleaners.impl
 
 import com.fixupxer.cleaners.UrlCleaner
 import com.fixupxer.processing.UrlNormalizer
+import com.fixupxer.rules.RuleRedirectCodec
 import com.fixupxer.utils.Constants
-import java.io.ByteArrayOutputStream
-import java.nio.ByteBuffer
-import java.nio.charset.CodingErrorAction
-import java.nio.charset.StandardCharsets
 
 object OfflineRedirectCleaner : UrlCleaner {
     private val targetNormalizer = UrlNormalizer()
@@ -141,41 +138,9 @@ object OfflineRedirectCleaner : UrlCleaner {
         return UrlNormalizer.extractAsciiHost(target)?.contains('.') == true
     }
 
-    private fun hasValidPercentEscapes(value: String): Boolean {
-        var index = 0
-        while (index < value.length) {
-            if (value[index] == '%') {
-                if (index + 2 >= value.length ||
-                    value[index + 1].digitToIntOrNull(16) == null ||
-                    value[index + 2].digitToIntOrNull(16) == null
-                ) {
-                    return false
-                }
-                index += 3
-            } else {
-                index++
-            }
-        }
-        return true
-    }
+    private fun hasValidPercentEscapes(value: String): Boolean =
+        RuleRedirectCodec.hasValidPercentEscapes(value)
 
-    private fun strictPercentDecode(value: String): String? = runCatching {
-        val output = ByteArrayOutputStream(value.length)
-        var index = 0
-        while (index < value.length) {
-            if (value[index] == '%') {
-                require(index + 2 < value.length)
-                output.write(value.substring(index + 1, index + 3).toInt(16))
-                index += 3
-            } else {
-                output.write(value[index].toString().toByteArray(StandardCharsets.UTF_8))
-                index++
-            }
-        }
-        StandardCharsets.UTF_8.newDecoder()
-            .onMalformedInput(CodingErrorAction.REPORT)
-            .onUnmappableCharacter(CodingErrorAction.REPORT)
-            .decode(ByteBuffer.wrap(output.toByteArray()))
-            .toString()
-    }.getOrNull()
+    private fun strictPercentDecode(value: String): String? =
+        RuleRedirectCodec.strictPercentDecode(value)
 }

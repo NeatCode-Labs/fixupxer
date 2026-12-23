@@ -37,37 +37,37 @@ import org.hamcrest.CoreMatchers.containsString
 class SmartFooterTest {
     @Test
     fun testFooterIsVisible() {
-        ActivityScenario.launch(MainActivity::class.java)
-        
-        // Footer should be visible
-        onView(withId(R.id.footerTextView))
-            .check(matches(isDisplayed()))
+        ActivityScenario.launch(MainActivity::class.java).use {
+            // Footer should be visible
+            onView(withId(R.id.footerTextView))
+                .check(matches(isDisplayed()))
+        }
     }
-    
+
     @Test
     fun testFooterContent() {
-        ActivityScenario.launch(MainActivity::class.java)
-        
-        // Footer should contain the expected text
-        onView(withId(R.id.footerTextView))
-            .check(matches(withText(containsString("NeatCode Labs"))))
+        ActivityScenario.launch(MainActivity::class.java).use {
+            // Footer should contain the expected text
+            onView(withId(R.id.footerTextView))
+                .check(matches(withText(containsString("NeatCode Labs"))))
+        }
     }
-    
+
     @Test
     fun testFooterIsClickable() {
-        ActivityScenario.launch(MainActivity::class.java)
-        
-        // Footer should be clickable
-        onView(withId(R.id.footerTextView))
-            .check(matches(isClickable()))
+        ActivityScenario.launch(MainActivity::class.java).use {
+            // Footer should be clickable
+            onView(withId(R.id.footerTextView))
+                .check(matches(isClickable()))
+        }
     }
-    
+
     @Test
     fun testScrollViewPositionedCorrectly() {
-        ActivityScenario.launch(MainActivity::class.java)
-        
-        // Scroll view should exist and be displayed
-        onView(withId(R.id.mainScrollView))
-            .check(matches(isDisplayed()))
+        ActivityScenario.launch(MainActivity::class.java).use {
+            // Scroll view should exist and be displayed
+            onView(withId(R.id.mainScrollView))
+                .check(matches(isDisplayed()))
+        }
     }
-} 
+}

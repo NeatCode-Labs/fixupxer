@@ -266,7 +266,7 @@ class ShareViewModel @Inject constructor(
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                Timber.e(e, "Error processing shared URL")
+                Timber.e("Error processing shared URL (${e.javaClass.simpleName})")
                 showProcessingError(generation, R.string.error_processing_url)
             } finally {
                 // An older cancelled job must not clear a newer request's flags.
@@ -473,6 +473,56 @@ class ShareViewModel @Inject constructor(
         }
     }
 
+    fun hasHandledSharedRequest(): Boolean {
+        val current = _uiState.value
+        return current.sharedText.isNotEmpty() &&
+            (current.isLoading || current.actionUrl.isNotEmpty() || current.error != null)
+    }
+
+    /**
+     * Invalidates any previous share request immediately before background URI I/O
+     * starts so stale results or automatic actions from an earlier share cannot leak.
+     */
+    fun beginPendingInputLoad(autoShare: Boolean = false) {
+        invalidateRequest()
+        _uiState.update {
+            clearPlatformFlags(it).copy(
+                sharedText = "",
+                processedUrl = "",
+                actionUrl = "",
+                resultStatus = null,
+                isLoading = true,
+                leakFindings = emptyList(),
+                error = null,
+                pendingAutoCopy = null,
+                autoCopyBlocked = false,
+                pendingAutoShare = null,
+                showResultScreen = !autoShare,
+                autoShareNotice = null,
+            )
+        }
+    }
+
+    fun setSharedTextTooLarge() {
+        invalidateRequest()
+        _uiState.update {
+            clearPlatformFlags(it).copy(
+                sharedText = "",
+                pendingAutoCopy = null,
+                autoCopyBlocked = false,
+                pendingAutoShare = null,
+                showResultScreen = true,
+                autoShareNotice = null,
+                processedUrl = "",
+                actionUrl = "",
+                resultStatus = null,
+                leakFindings = emptyList(),
+                isLoading = false,
+                error = getApplication<Application>().getString(R.string.error_invalid_input)
+            )
+        }
+    }
+
     /**
      * Nothing usable arrived in the share intent (no EXTRA_TEXT and no clip
      * data) — show an explicit error instead of an endless "Processing…".
@@ -536,12 +586,24 @@ class ShareViewModel @Inject constructor(
             result.leakFindings.isEmpty() &&
             processedUrl.isNotEmpty() && processedUrl != lastAttemptedCopyUrl
         ) ShareAutoCopy(requestGeneration, ++resultRevision, processedUrl) else null
+        val effectivePlatform = result.effectivePlatform
+        val useEffective = result.effectivePlatformEvaluated || effectivePlatform != null
         _uiState.update {
             it.copy(
                 processedUrl = processedUrl,
                 actionUrl = processedUrl,
                 resultStatus = status,
                 leakFindings = result.leakFindings,
+                isInstagramUrl = if (useEffective) effectivePlatform == ProxyPlatform.INSTAGRAM else it.isInstagramUrl,
+                isFacebookUrl = if (useEffective) effectivePlatform == ProxyPlatform.FACEBOOK else it.isFacebookUrl,
+                isTwitterUrl = if (useEffective) effectivePlatform == ProxyPlatform.X else it.isTwitterUrl,
+                isTikTokUrl = if (useEffective) effectivePlatform == ProxyPlatform.TIKTOK else it.isTikTokUrl,
+                isBlueskyUrl = if (useEffective) effectivePlatform == ProxyPlatform.BLUESKY else it.isBlueskyUrl,
+                isRedditUrl = if (useEffective) effectivePlatform == ProxyPlatform.REDDIT else it.isRedditUrl,
+                isYouTubeUrl = if (useEffective) effectivePlatform == ProxyPlatform.YOUTUBE else it.isYouTubeUrl,
+                isPinterestUrl = if (useEffective) effectivePlatform == ProxyPlatform.PINTEREST else it.isPinterestUrl,
+                isThreadsUrl = if (useEffective) effectivePlatform == ProxyPlatform.THREADS else it.isThreadsUrl,
+                detectedPlatform = if (useEffective) effectivePlatform else it.detectedPlatform,
                 isLoading = isLoading,
                 pendingAutoCopy = pendingCopy,
                 autoCopyBlocked = !isLoading && autoCopyEnabled &&

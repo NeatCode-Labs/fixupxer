@@ -62,7 +62,7 @@ object BrowserModeUtils {
                 PackageManager.COMPONENT_ENABLED_STATE_DISABLED
             }
             pm.setComponentEnabledSetting(cn, newState, PackageManager.DONT_KILL_APP)
-            val verified = isBrowserAliasEnabled(context) == enable
+            val verified = readBrowserAliasEnabledOrNull(context) == enable
             if (verified) {
                 Timber.d("Browser alias enabled: $enable")
             } else {
@@ -136,9 +136,10 @@ object BrowserModeUtils {
     }
     
     /**
-     * Check if the browser alias is currently enabled
+     * Reads the browser alias enabled state, returning null if PackageManager fails
+     * so backup/recovery code can distinguish an unknown state from a confirmed disabled state.
      */
-    fun isBrowserAliasEnabled(context: Context): Boolean {
+    fun readBrowserAliasEnabledOrNull(context: Context): Boolean? {
         return try {
             val pm = context.packageManager
             val cn = ComponentName(context, "${context.packageName}.BrowserAlias")
@@ -146,9 +147,15 @@ object BrowserModeUtils {
             state == PackageManager.COMPONENT_ENABLED_STATE_ENABLED
         } catch (e: Exception) {
             Timber.e(e, "Failed to check browser alias state")
-            false
+            null
         }
     }
+
+    /**
+     * Check if the browser alias is currently enabled
+     */
+    fun isBrowserAliasEnabled(context: Context): Boolean =
+        readBrowserAliasEnabledOrNull(context) == true
 
     /**
      * Read-only check of whether FixupXer appears to be the default browser.

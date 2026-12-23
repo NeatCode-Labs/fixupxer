@@ -154,4 +154,74 @@ class CleanerServiceTest {
             }
         )
     }
+
+    @Test
+    fun `unextracted signed redirect wrappers remain completely untouched across full CleanerService pass`() {
+        val signedGoogleConflict =
+            "https://www.google.com/url?q=https://a.example&url=https://b.example&usg=Y&utm_source=x"
+        assertEquals(signedGoogleConflict, cleanerService.deepClean(signedGoogleConflict))
+
+        val unextractedRedditOutbound =
+            "https://out.reddit.com/t3_abc?url=javascript%3Aalert(1)&token=sig&utm_source=x"
+        assertEquals(unextractedRedditOutbound, cleanerService.deepClean(unextractedRedditOutbound))
+
+        // Nested outer Google wrapper -> inner unextracted signed Reddit/Google wrapper must re-dispatch
+        // before GeneralTrackingCleaner so inner utm_source=x is NOT stripped!
+        val googleToSignedReddit =
+            "https://www.google.com/url?q=https://out.reddit.com/t3_abc?url=bad%26token=sig%26utm_source=x"
+        assertEquals(
+            "https://out.reddit.com/t3_abc?url=bad&token=sig&utm_source=x",
+            cleanerService.deepClean(googleToSignedReddit),
+        )
+        val googleToSignedGoogle =
+            "https://www.google.com/url?q=https://www.google.com/url?q=https://a.example%26url=https://b.example%26usg=Y%26utm_source=x"
+        assertEquals(
+            "https://www.google.com/url?q=https://a.example&url=https://b.example&usg=Y&utm_source=x",
+            cleanerService.deepClean(googleToSignedGoogle),
+        )
+        val redditToSignedReddit =
+            "https://out.reddit.com/t3_def?url=https://out.reddit.com/t3_abc?url=bad%26token=sig%26utm_source=x"
+        assertEquals(
+            "https://out.reddit.com/t3_abc?url=bad&token=sig&utm_source=x",
+            cleanerService.deepClean(redditToSignedReddit),
+        )
+    }
+
+    @Test
+    fun `frozen CleanerRegistry rejects further mutations while preserving dispatch`() {
+        val provided = com.fixupxer.di.CleanerModule.provideCleanerRegistry()
+        assertTrue(provided.isFrozen)
+        assertEquals(1L, provided.revision)
+        val countBefore = provided.getAllCleaners().size
+        assertTrue(countBefore > 0)
+
+        val dummy = object : UrlCleaner {
+            override val id = "late-cleaner"
+            override fun matches(url: String) = true
+            override fun clean(url: String) = url
+        }
+
+        assertThrows(IllegalStateException::class.java) {
+            provided.register(dummy)
+        }
+        assertThrows(IllegalStateException::class.java) {
+            provided.registerAll(listOf(dummy))
+        }
+        assertThrows(IllegalStateException::class.java) {
+            provided.registerAll(emptyList())
+        }
+        assertEquals(countBefore, provided.getAllCleaners().size)
+        assertEquals(1L, provided.revision)
+        assertTrue(provided.getCleanersFor("https://www.amazon.com/dp/B08N5WRWNW").isNotEmpty())
+
+        // Attempting to mutate the returned list must fail and leave internal state intact.
+        assertThrows(UnsupportedOperationException::class.java) {
+            @Suppress("UNCHECKED_CAST")
+            (provided.getAllCleaners() as MutableList<UrlCleaner>).clear()
+        }
+        assertEquals(countBefore, provided.getAllCleaners().size)
+        assertEquals(1L, provided.revision)
+        assertTrue(provided.getCleanersFor("https://www.amazon.com/dp/B08N5WRWNW").isNotEmpty())
+        assertTrue(provided.getCleanersFor("https://unmapped.example.org/page?utm_source=x").isNotEmpty())
+    }
 }

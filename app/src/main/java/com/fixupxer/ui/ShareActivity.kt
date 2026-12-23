@@ -23,6 +23,7 @@ package com.fixupxer.ui
 import android.content.Intent
 import android.net.Uri
 import android.os.Bundle
+import android.os.CancellationSignal
 import android.view.Menu
 import android.view.MenuItem
 import android.view.View
@@ -45,13 +46,27 @@ import com.fixupxer.ui.helpers.PlatformToggleHelper
 import com.fixupxer.PreferencesManager
 import com.fixupxer.ui.helpers.DominantHandLayoutHelper
 import com.fixupxer.ui.helpers.ResultStatusHelper
+import com.fixupxer.ui.helpers.ShareExtractionPlan
+import com.fixupxer.ui.helpers.ShareIntentTextReader
+import com.fixupxer.ui.helpers.ShareStreamReadResult
 import com.fixupxer.ui.helpers.SmartFooterHelper
 import com.fixupxer.ui.helpers.SnackbarHelper
 import com.fixupxer.ui.helpers.UrlActionHelper
 import com.fixupxer.ui.helpers.UrlDiffHelper
 import dagger.hilt.android.AndroidEntryPoint
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import timber.log.Timber
+import java.io.InputStream
+import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicReference
 import javax.inject.Inject
 
 @AndroidEntryPoint
@@ -59,6 +74,44 @@ class ShareActivity : BaseActivity() {
     private lateinit var binding: ActivityShareBinding
     private val viewModel: ShareViewModel by viewModels()
     private var footerLayoutListener: ViewTreeObserver.OnGlobalLayoutListener? = null
+    private var shareReadGeneration = 0L
+    private var shareReadJob: Job? = null
+    private var activeShareRead: ShareReadHandle? = null
+
+    private class ShareReadHandle {
+        val cancelled = AtomicBoolean(false)
+        val signal = CancellationSignal()
+        private val streamRef = AtomicReference<InputStream?>(null)
+
+        fun attachOrClose(stream: InputStream): Boolean {
+            if (cancelled.get() || !streamRef.compareAndSet(null, stream)) {
+                runCatching { stream.close() }
+                return false
+            }
+            if (cancelled.get()) {
+                streamRef.getAndSet(null)?.let { runCatching { it.close() } }
+                return false
+            }
+            return true
+        }
+
+        fun closeOnIoThread() {
+            streamRef.getAndSet(null)?.let { runCatching { it.close() } }
+        }
+
+        fun cancelAsync() {
+            if (!cancelled.compareAndSet(false, true)) return
+            val streamToClose = streamRef.getAndSet(null)
+            SHARE_CLOSE_SCOPE.launch {
+                runCatching { signal.cancel() }
+                streamToClose?.let { runCatching { it.close() } }
+            }
+        }
+    }
+
+    private companion object {
+        val SHARE_CLOSE_SCOPE = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    }
     
     @Inject
     lateinit var historyRepository: HistoryRepository
@@ -95,7 +148,7 @@ class ShareActivity : BaseActivity() {
         applyDominantHandLayout()
         setupListeners()
         setupSmartFooter()
-        androidx.core.view.ViewCompat.requestApplyInsets(binding.root)
+        requestWindowInsetsReapply()
     }
     
     override fun onCreateOptionsMenu(menu: Menu): Boolean {
@@ -153,6 +206,8 @@ class ShareActivity : BaseActivity() {
         // activity — the share context must survive them. The ViewModel keeps
         // the state; processSharedText() dedupes the re-delivered intent.
         if (isChangingConfigurations) return
+        // Cancel any in-flight stream read and close the underlying stream immediately.
+        cancelPendingShareRead()
         // Clear state when activity loses focus (one-shot share flow)
         finish() // Destroy activity when it loses focus
         viewModel.clearState()
@@ -193,6 +248,7 @@ class ShareActivity : BaseActivity() {
     
     override fun onDestroy() {
         Timber.d("ShareActivity destroyed (changingConfiguration=$isChangingConfigurations, finishing=$isFinishing)")
+        cancelPendingShareRead()
         footerLayoutListener?.let {
             binding.mainScrollView.parent?.let { parent ->
                 (parent as? View)?.viewTreeObserver?.removeOnGlobalLayoutListener(it)
@@ -329,20 +385,12 @@ class ShareActivity : BaseActivity() {
         }
     }
     
-    private fun Intent.isPlainTextSend(): Boolean {
-        if (action != Intent.ACTION_SEND) return false
-        val mimeType = type ?: return true
-        val normalized = mimeType.substringBefore(';').trim().lowercase()
-        return normalized == "text/plain" || normalized == "text/*"
-    }
-
-    private fun extractSendText(intent: Intent): String? {
-        if (!intent.isPlainTextSend()) return null
-        // Some apps put the shared text only into ClipData, not EXTRA_TEXT.
-        return intent.getStringExtra(Intent.EXTRA_TEXT)
-            ?: intent.getCharSequenceExtra(Intent.EXTRA_TEXT)?.toString()
-            ?: intent.clipData?.takeIf { it.itemCount > 0 }
-                ?.getItemAt(0)?.coerceToText(this)?.toString()
+    private fun cancelPendingShareRead() {
+        shareReadGeneration++
+        shareReadJob?.cancel()
+        shareReadJob = null
+        activeShareRead?.cancelAsync()
+        activeShareRead = null
     }
 
     private fun observeAutomaticActions() {
@@ -370,19 +418,94 @@ class ShareActivity : BaseActivity() {
     }
 
     private fun handleIntent(newRequest: Boolean = false) {
-        val sharedText = extractSendText(intent)
-        
-        if (!sharedText.isNullOrEmpty()) {
-            viewModel.processSharedText(
-                sharedText,
-                autoCopy = preferencesManager.isAutoCopySharedLinksEnabled(),
-                newRequest = newRequest,
-                autoShare = preferencesManager.getShareAfterCleanAction() == ShareAfterCleanAction.SHARE &&
-                    !intent.getBooleanExtra(UrlActionHelper.EXTRA_SKIP_AUTO_SHARE, false),
-            )
-        } else {
-            // Without this the UI would sit on "Processing…" forever.
-            viewModel.setNoSharedText()
+        cancelPendingShareRead()
+        val requestId = shareReadGeneration
+        val autoCopy = preferencesManager.isAutoCopySharedLinksEnabled()
+        val autoShare = preferencesManager.getShareAfterCleanAction() == ShareAfterCleanAction.SHARE &&
+            !intent.getBooleanExtra(UrlActionHelper.EXTRA_SKIP_AUTO_SHARE, false)
+
+        when (val plan = ShareIntentTextReader.resolvePlan(intent)) {
+            is ShareExtractionPlan.ImmediateText -> {
+                viewModel.processSharedText(
+                    plan.text,
+                    autoCopy = autoCopy,
+                    newRequest = newRequest,
+                    autoShare = autoShare,
+                )
+            }
+            is ShareExtractionPlan.ContentUri -> {
+                if (!newRequest && viewModel.hasHandledSharedRequest()) return
+                // Invalidate any previous share request before starting background I/O.
+                viewModel.beginPendingInputLoad(autoShare = autoShare)
+                val readHandle = ShareReadHandle()
+                activeShareRead = readHandle
+                shareReadJob = lifecycleScope.launch {
+                    val result = try {
+                        withContext(Dispatchers.IO) {
+                            currentCoroutineContext().ensureActive()
+                            if (readHandle.cancelled.get()) {
+                                throw CancellationException("Share read cancelled before open")
+                            }
+                            val stream = ShareIntentTextReader.openContentStream(
+                                applicationContext,
+                                plan.uri,
+                                readHandle.signal,
+                            ) ?: return@withContext ShareStreamReadResult.Failed
+                            if (!readHandle.attachOrClose(stream)) {
+                                throw CancellationException("Share read cancelled during open")
+                            }
+                            currentCoroutineContext().ensureActive()
+                            try {
+                                ShareIntentTextReader.readBoundedStream(
+                                    inputStream = stream,
+                                    isCancelled = { readHandle.cancelled.get() },
+                                )
+                            } finally {
+                                readHandle.closeOnIoThread()
+                            }
+                        }
+                    } catch (e: CancellationException) {
+                        readHandle.cancelAsync()
+                        throw e
+                    } catch (e: Exception) {
+                        if (readHandle.cancelled.get()) {
+                            return@launch
+                        }
+                        Timber.w("Share content stream read failed (error=%s)", e.javaClass.simpleName)
+                        ShareStreamReadResult.Failed
+                    }
+                    if (activeShareRead === readHandle) {
+                        activeShareRead = null
+                    }
+                    if (readHandle.cancelled.get() ||
+                        requestId != shareReadGeneration ||
+                        isFinishing ||
+                        isDestroyed
+                    ) {
+                        return@launch
+                    }
+                    when (result) {
+                        is ShareStreamReadResult.Text -> {
+                            viewModel.processSharedText(
+                                result.text,
+                                autoCopy = autoCopy,
+                                newRequest = newRequest,
+                                autoShare = autoShare,
+                            )
+                        }
+                        ShareStreamReadResult.TooLarge -> {
+                            viewModel.setSharedTextTooLarge()
+                        }
+                        ShareStreamReadResult.Failed -> {
+                            viewModel.setNoSharedText()
+                        }
+                    }
+                }
+            }
+            ShareExtractionPlan.Empty -> {
+                // Without this the UI would sit on "Processing…" forever.
+                viewModel.setNoSharedText()
+            }
         }
     }
     

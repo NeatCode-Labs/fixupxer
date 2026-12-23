@@ -46,6 +46,7 @@ data class ProcessingOptions(
     val useCache: Boolean = true,
     val traceEnabled: Boolean = false,
     val browserFrontends: BrowserFrontendSnapshot? = null,
+    val platformConversionToggles: Map<ProxyPlatform, Boolean>? = null,
 )
 
 data class PipelineProcessingResult(
@@ -68,4 +69,8 @@ data class PipelineProcessingResult(
     /** ASCII host after cleaning/custom rules, before optional frontend conversion. */
     val routingHost: String? = null,
     val status: PipelineStatus = PipelineStatus.COMPLETE,
+    /** True if the input or any intermediate/final URL in any phase triggered Link Guard. */
+    val touchedSensitiveData: Boolean = false,
+    /** Platform detected on the URL right before optional frontend conversion. */
+    val effectivePlatform: ProxyPlatform? = null,
 )

@@ -29,6 +29,8 @@ import androidx.test.espresso.matcher.ViewMatchers.*
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import com.fixupxer.MainActivity
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
 
@@ -43,7 +45,7 @@ class ApiCompatibilityTest {
         val appInfo = context.applicationInfo
         
         // App should support API 21 (Android 5.0) and above
-        assert(appInfo.minSdkVersion >= 21) { "App minSdkVersion should be at least 21" }
+        assertTrue("App minSdkVersion should be at least 21", appInfo.minSdkVersion >= 21)
     }
     
     @Test
@@ -68,7 +70,7 @@ class ApiCompatibilityTest {
                 .check(matches(isDisplayed()))
         }
         
-        assert(currentApi >= 21) { "Current API level should support FixupXer" }
+        assertTrue("Current API level should support FixupXer", currentApi >= 21)
     }
     
     @Test
@@ -102,7 +104,7 @@ class ApiCompatibilityTest {
             // Test app theme works properly
             // App should have proper theme applied
             val theme = context.theme
-            assert(theme != null) { "App theme should not be null" }
+            assertNotNull("App theme should not be null", theme)
             
             // UI elements should be visible with proper theming
             onView(withId(R.id.editTextUrl))

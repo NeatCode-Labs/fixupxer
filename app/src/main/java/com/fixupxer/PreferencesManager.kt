@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 /*
  * FixupXer - URL Enhancer
- * Copyright (C) 2020-2025  NeatCode Labs
+ * Copyright (C) 2020-2026  NeatCode Labs
  *
  * This program is free software: you can redistribute it and/or modify
  * it under the terms of the GNU General Public License as published by
@@ -23,43 +23,34 @@ package com.fixupxer
 import android.content.Context
 import android.content.SharedPreferences
 import androidx.core.content.edit
-import com.fixupxer.utils.AlternativeFrontendCatalog
+import com.fixupxer.backup.RememberedRoute
+import com.fixupxer.backup.RememberedRouteValidator
+import com.fixupxer.backup.SettingsSnapshot
+import com.fixupxer.processing.BrowserFrontendPreference
 import com.fixupxer.utils.BrowserViewGate
-import com.fixupxer.utils.FrontendRole
+import com.fixupxer.utils.Constants
 import com.fixupxer.utils.FrontendTarget
 import com.fixupxer.utils.InstagramProxyStore
 import com.fixupxer.utils.ProxyPlatform
 import com.fixupxer.utils.ProxyRoster
-import com.fixupxer.utils.RetiredFrontendMigration
 import com.fixupxer.utils.ShareAfterCleanAction
 import com.fixupxer.utils.TikTokProxyStore
-import com.fixupxer.processing.UrlNormalizer
-import com.fixupxer.processing.BrowserConversionMode
-import com.fixupxer.processing.BrowserFrontendPolicy
-import com.fixupxer.processing.BrowserFrontendPreference
-import com.fixupxer.backup.RememberedRoute
-import com.fixupxer.backup.RememberedRouteKind
-import com.fixupxer.backup.RememberedRouteValidator
-import com.fixupxer.backup.SettingsSnapshot
-import com.fixupxer.backup.SettingsSnapshotValidator
-import com.fixupxer.utils.Constants
-import org.json.JSONObject
 import kotlinx.coroutines.channels.awaitClose
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.callbackFlow
-import timber.log.Timber
-import java.security.MessageDigest
 
 /**
- * Manages user preferences for the app
+ * Manages user preferences for the app.
+ *
+ * Specialized domains (proxy roster, Browser Mode frontends, remembered routes,
+ * and atomic settings backup snapshots) are delegated to cohesive internal helpers
+ * while preserving a single public facade and synchronization boundary.
  */
 class PreferencesManager(context: Context) {
-    @Volatile
-    private var browserPreferenceWriteFailed = false
     companion object {
 
-        // Preference keys (internal for reactive Flow consumers in the data layer)
-        private const val KEY_CLEAN_TRACKING = "clean_tracking"
+        // Preference keys (internal for reactive Flow consumers and internal delegates)
+        internal const val KEY_CLEAN_TRACKING = "clean_tracking"
         internal const val KEY_CONVERT_TWITTER = "convert_twitter"
         internal const val KEY_CONVERT_INSTAGRAM = "convert_instagram"
         internal const val KEY_CONVERT_TIKTOK = "convert_tiktok"
@@ -73,11 +64,11 @@ class PreferencesManager(context: Context) {
         private const val KEY_CUSTOM_INSTAGRAM_PROXIES = "custom_instagram_proxies"
         private const val KEY_TIKTOK_PROXY = "tiktok_proxy_domain"
         private const val KEY_CUSTOM_TIKTOK_PROXIES = "custom_tiktok_proxies"
-        private const val KEY_HISTORY_ENABLED = "history_enabled"
-        private const val KEY_MAX_HISTORY_ENTRIES = "max_history_entries"
+        internal const val KEY_HISTORY_ENABLED = "history_enabled"
+        internal const val KEY_MAX_HISTORY_ENTRIES = "max_history_entries"
         private const val DEFAULT_MAX_HISTORY_ENTRIES = 100
-        private const val KEY_THEME_MODE = "theme_mode"
-        private const val KEY_DOMINANT_HAND = "dominant_hand"
+        internal const val KEY_THEME_MODE = "theme_mode"
+        internal const val KEY_DOMINANT_HAND = "dominant_hand"
         internal const val KEY_CUSTOM_RULES_ENABLED = "custom_rules_enabled"
 
         // Theme mode values
@@ -88,38 +79,38 @@ class PreferencesManager(context: Context) {
         // Dominant hand values
         const val DOMINANT_HAND_RIGHT = "right"
         const val DOMINANT_HAND_LEFT = "left"
-        
+
         // Browser mode keys
-        private const val KEY_BROWSER_ENABLED = "browser_enabled"
-        private const val KEY_ACTION_MODE = "action_mode"
-        private const val KEY_ACTION_PRIORITY = "action_priority"
-        private const val KEY_PREFERRED_BROWSER_PACKAGE = "preferred_browser_package"
-        private const val KEY_SHOW_CONFIGURATION_STATUS_WIDGET = "show_configuration_status_widget"
-        private const val KEY_AUTO_COPY_SHARED_LINKS = "auto_copy_shared_links"
-        private const val KEY_SHARE_AFTER_CLEAN_ACTION = "share_after_clean_action"
-        
-        // Browser mode conversion keys
-        private const val KEY_BROWSER_CONVERT_TWITTER = "browser_convert_twitter"
+        internal const val KEY_BROWSER_ENABLED = "browser_enabled"
+        internal const val KEY_ACTION_MODE = "action_mode"
+        internal const val KEY_ACTION_PRIORITY = "action_priority"
+        internal const val KEY_PREFERRED_BROWSER_PACKAGE = "preferred_browser_package"
+        internal const val KEY_SHOW_CONFIGURATION_STATUS_WIDGET = "show_configuration_status_widget"
+        internal const val KEY_AUTO_COPY_SHARED_LINKS = "auto_copy_shared_links"
+        internal const val KEY_SHARE_AFTER_CLEAN_ACTION = "share_after_clean_action"
+
+        // Browser mode conversion keys (retained for v2 migration)
+        internal const val KEY_BROWSER_CONVERT_TWITTER = "browser_convert_twitter"
         private const val KEY_BROWSER_CONVERT_INSTAGRAM = "browser_convert_instagram"
         private const val KEY_BROWSER_CONVERT_FACEBOOK = "browser_convert_facebook"
         private const val KEY_BROWSER_CONVERT_TIKTOK = "browser_convert_tiktok"
         internal const val KEY_BROWSER_CONVERT_BLUESKY = "browser_convert_bluesky"
-        private const val KEY_BROWSER_CONVERT_REDDIT = "browser_convert_reddit"
+        internal const val KEY_BROWSER_CONVERT_REDDIT = "browser_convert_reddit"
         private const val KEY_BROWSER_CONVERT_YOUTUBE = "browser_convert_youtube"
-        private const val KEY_BROWSER_CONVERT_PINTEREST = "browser_convert_pinterest"
+        internal const val KEY_BROWSER_CONVERT_PINTEREST = "browser_convert_pinterest"
         private const val KEY_BROWSER_CONVERT_THREADS = "browser_convert_threads"
-        
+
         // Action mode constants
         const val ACTION_MODE_ASK = "ask"
         const val ACTION_MODE_PRIORITY = "priority"
-        
+
         // Action types
         const val ACTION_NATIVE_APP = "native_app"
         const val ACTION_BROWSER = "browser"
         const val ACTION_SHARE_MENU = "share_menu"
         const val ACTION_CLIPBOARD = "clipboard"
 
-        private fun keyForSelection(platform: ProxyPlatform): String = when (platform) {
+        internal fun keyForSelection(platform: ProxyPlatform): String = when (platform) {
             ProxyPlatform.INSTAGRAM -> KEY_INSTAGRAM_PROXY
             ProxyPlatform.TIKTOK -> KEY_TIKTOK_PROXY
             ProxyPlatform.X -> "proxy_selection_x"
@@ -131,33 +122,55 @@ class PreferencesManager(context: Context) {
             ProxyPlatform.THREADS -> "proxy_selection_threads"
         }
 
-        private fun keyForCustomProxies(platform: ProxyPlatform): String = when (platform) {
+        internal fun keyForCustomProxies(platform: ProxyPlatform): String = when (platform) {
             ProxyPlatform.INSTAGRAM -> KEY_CUSTOM_INSTAGRAM_PROXIES
             ProxyPlatform.TIKTOK -> KEY_CUSTOM_TIKTOK_PROXIES
             else -> "custom_proxies_${platform.name.lowercase()}"
         }
 
-        private fun keyForDisabledBuiltIns(platform: ProxyPlatform): String =
+        internal fun keyForDisabledBuiltIns(platform: ProxyPlatform): String =
             "disabled_builtin_proxies_${platform.name.lowercase()}"
 
-        private fun keyForBrowserPrivacyTarget(platform: ProxyPlatform): String =
+        internal fun keyForBrowserPrivacyTarget(platform: ProxyPlatform): String =
             "browser_privacy_target_${platform.name.lowercase()}"
 
-        private fun keyForBrowserFrontendMode(platform: ProxyPlatform): String =
+        internal fun keyForBrowserFrontendMode(platform: ProxyPlatform): String =
             "browser_frontend_mode_${platform.name.lowercase()}"
 
-        private fun keyForBrowserFrontendTarget(platform: ProxyPlatform): String =
+        internal fun keyForBrowserFrontendTarget(platform: ProxyPlatform): String =
             "browser_frontend_target_${platform.name.lowercase()}"
 
-        private const val KEY_BROWSER_FRONTEND_MIGRATED = "browser_frontend_preferences_v2_migrated"
+        internal const val KEY_BROWSER_FRONTEND_MIGRATED = "browser_frontend_preferences_v2_migrated"
 
         internal const val KEY_REMEMBERED_ROUTES = "remembered_routes"
 
         private const val PREFS_NAME = "FixupXerPrefs"
+
+        internal fun readCsvList(prefs: SharedPreferences, key: String): List<String> {
+            val stored = prefs.getString(key, null)
+            return if (stored.isNullOrEmpty()) emptyList() else stored.split(",").filter { it.isNotBlank() }
+        }
+
+        internal fun readCsvSet(prefs: SharedPreferences, key: String): Set<String> {
+            val stored = prefs.getString(key, null)
+            return if (stored.isNullOrEmpty()) emptySet() else stored.split(",").filter { it.isNotBlank() }.toSet()
+        }
     }
 
     private val appContext: Context = context.applicationContext
     private val prefs: SharedPreferences = appContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+
+    private val rememberedRoutesPrefs = RememberedRoutesPrefsDelegate(appContext, prefs)
+    private val browserFrontendPrefs = BrowserFrontendPrefsDelegate(prefs, this)
+    private val proxyRosterPrefs = ProxyRosterPrefsDelegate(prefs, browserFrontendPrefs)
+    private val settingsSnapshotPrefs = SettingsSnapshotPrefsDelegate(
+        appContext = appContext,
+        prefs = prefs,
+        manager = this,
+        browserFrontendPrefs = browserFrontendPrefs,
+        proxyRosterPrefs = proxyRosterPrefs,
+        rememberedRoutesPrefs = rememberedRoutesPrefs,
+    )
 
     /**
      * Reactive stream for a boolean preference. Emits the current value immediately,
@@ -177,47 +190,9 @@ class PreferencesManager(context: Context) {
     init {
         enforceTrackingCleaningEnabled()
         migrateConvertFacebookIfNeeded()
-        migrateRetiredFrontendsIfNeeded()
-        migrateBrowserFrontendPreferencesIfNeeded()
-        seedProxyRosterFromPrefs()
-    }
-
-    private fun migrateBrowserFrontendPreferencesIfNeeded() {
-        if (prefs.getBoolean(KEY_BROWSER_FRONTEND_MIGRATED, false)) return
-
-        val legacyToggles = mapOf(
-            ProxyPlatform.X to KEY_BROWSER_CONVERT_TWITTER,
-            ProxyPlatform.BLUESKY to KEY_BROWSER_CONVERT_BLUESKY,
-            ProxyPlatform.REDDIT to KEY_BROWSER_CONVERT_REDDIT,
-            ProxyPlatform.PINTEREST to KEY_BROWSER_CONVERT_PINTEREST,
-        )
-        val editor = prefs.edit()
-        ProxyPlatform.entries.forEach { platform ->
-            val enabled = legacyToggles[platform]?.let { prefs.getBoolean(it, false) } == true
-            val rawTargetId = legacyToggles[platform]?.let {
-                prefs.getString(keyForBrowserPrivacyTarget(platform), null)
-            }
-            val target = rawTargetId?.let(AlternativeFrontendCatalog::byId)
-            val targetId = rawTargetId.takeIf {
-                target?.platform == platform && target.role == FrontendRole.READER
-            }
-            val preference = if (enabled) {
-                BrowserFrontendPreference(BrowserConversionMode.READER, targetId)
-            } else {
-                BrowserFrontendPreference(BrowserConversionMode.CLEAN_ONLY, targetId)
-            }
-            editor.putString(keyForBrowserFrontendMode(platform), preference.mode.name)
-            if (preference.targetId == null) {
-                editor.remove(keyForBrowserFrontendTarget(platform))
-            } else {
-                editor.putString(keyForBrowserFrontendTarget(platform), preference.targetId)
-            }
-        }
-        editor.putBoolean(KEY_BROWSER_FRONTEND_MIGRATED, true)
-        if (!editor.commit()) {
-            browserPreferenceWriteFailed = true
-            Timber.w("Browser frontend preference migration could not be committed")
-        }
+        proxyRosterPrefs.migrateRetiredFrontendsIfNeeded()
+        browserFrontendPrefs.migrateIfNeeded()
+        proxyRosterPrefs.seedProxyRosterFromPrefs()
     }
 
     private fun enforceTrackingCleaningEnabled() {
@@ -234,240 +209,48 @@ class PreferencesManager(context: Context) {
         }
     }
 
-    private fun migrateRetiredFrontendsIfNeeded() {
-        val igDisabledKey = keyForDisabledBuiltIns(ProxyPlatform.INSTAGRAM)
-        val fbDisabledKey = keyForDisabledBuiltIns(ProxyPlatform.FACEBOOK)
-        val igDisabled = readCsvSet(igDisabledKey) - RetiredFrontendMigration.RETIRED_INSTAGRAM_DISABLED_ID
-        val fbDisabled = readCsvSet(fbDisabledKey) - RetiredFrontendMigration.RETIRED_FACEBOOK_DISABLED_ID
-
-        val igSelectionKey = keyForSelection(ProxyPlatform.INSTAGRAM)
-        val fbSelectionKey = keyForSelection(ProxyPlatform.FACEBOOK)
-        val igSelection = prefs.getString(igSelectionKey, null)
-        val fbSelection = prefs.getString(fbSelectionKey, null)
-        val storedCustomProxies = ProxyPlatform.entries.associateWith { platform ->
-            readCsvList(keyForCustomProxies(platform))
-        }
-        val migratedCustomProxies = storedCustomProxies.mapValues { (_, domains) ->
-            domains.filterNot(::matchesRetiredFrontendDomain)
-        }
-        val igCustom = migratedCustomProxies[ProxyPlatform.INSTAGRAM].orEmpty()
-        val fbCustom = migratedCustomProxies[ProxyPlatform.FACEBOOK].orEmpty()
-
-        val migratedIgSelection = if (igSelection == Constants.KKINSTAGRAM_DOMAIN) {
-            RetiredFrontendMigration.firstActiveInstagramDomain(igDisabled, igCustom)
-        } else {
-            null
-        }
-        val removeFbSelection = fbSelection == Constants.FACEBOOKEZ_DOMAIN
-        val shouldDisableConvertFacebook = removeFbSelection &&
-            fbCustom.isEmpty() &&
-            prefs.getBoolean(KEY_CONVERT_FACEBOOK, true)
-
-        prefs.edit {
-            writeDisabledBuiltInsCsv(igDisabledKey, igDisabled)
-            writeDisabledBuiltInsCsv(fbDisabledKey, fbDisabled)
-            ProxyPlatform.entries.forEach { platform ->
-                val stored = storedCustomProxies[platform].orEmpty()
-                val migrated = migratedCustomProxies[platform].orEmpty()
-                if (migrated != stored) {
-                    val key = keyForCustomProxies(platform)
-                    if (migrated.isEmpty()) {
-                        remove(key)
-                    } else {
-                        putString(key, migrated.joinToString(","))
-                    }
-                }
-            }
-
-            if (igSelection == Constants.KKINSTAGRAM_DOMAIN) {
-                if (migratedIgSelection != null) {
-                    putString(igSelectionKey, migratedIgSelection)
-                } else {
-                    remove(igSelectionKey)
-                }
-            }
-            if (removeFbSelection) {
-                remove(fbSelectionKey)
-            }
-            if (shouldDisableConvertFacebook) {
-                putBoolean(KEY_CONVERT_FACEBOOK, false)
-            }
-        }
-    }
-
-    private fun matchesRetiredFrontendDomain(domain: String): Boolean =
-        Constants.RETIRED_UNSAFE_FRONTEND_DOMAINS.any { retired ->
-            UrlNormalizer.hostMatchesDomain(domain, retired) ||
-                UrlNormalizer.hostMatchesDomain(retired, domain)
-        }
-
-    private fun SharedPreferences.Editor.writeDisabledBuiltInsCsv(key: String, ids: Set<String>) {
-        if (ids.isEmpty()) {
-            remove(key)
-        } else {
-            putString(key, ids.joinToString(","))
-        }
-    }
-
-    private fun seedProxyRosterFromPrefs() {
-        ProxyPlatform.entries.forEach { platform ->
-            ProxyRoster.setCustomProxies(platform, getCustomProxies(platform))
-            ProxyRoster.setDisabledBuiltIns(platform, getDisabledBuiltIns(platform))
-        }
-        // Legacy facades read from the same ProxyRoster snapshot.
-        InstagramProxyStore.setCustomProxies(getCustomInstagramProxies())
-        TikTokProxyStore.setCustomProxies(getCustomTikTokProxies())
-    }
-
-    private fun readCsvList(key: String): List<String> {
-        val stored = prefs.getString(key, null)
-        return if (stored.isNullOrEmpty()) emptyList() else stored.split(",").filter { it.isNotBlank() }
-    }
-
-    private fun readCsvSet(key: String): Set<String> {
-        val stored = prefs.getString(key, null)
-        return if (stored.isNullOrEmpty()) emptySet() else stored.split(",").filter { it.isNotBlank() }.toSet()
-    }
-
-    private fun activeDomainStrings(platform: ProxyPlatform): List<String> =
-        ProxyRoster.activeTargets(platform).map { it.domain }
-
-    private fun resolveActiveSelection(platform: ProxyPlatform, stored: String?): String? {
-        if (stored != null && stored in activeDomainStrings(platform)) return stored
-        val defaultDomain = AlternativeFrontendCatalog.defaultTarget(platform)?.domain
-        if (defaultDomain != null && defaultDomain in activeDomainStrings(platform)) return defaultDomain
-        return activeDomainStrings(platform).firstOrNull()
-    }
+    // ---------------------------------------------------------------------
+    // Proxy selections, custom domains, and disabled built-in targets
+    // ---------------------------------------------------------------------
 
     /**
      * Returns the stored proxy domain when it maps to an active target; otherwise the
      * platform default if still active; otherwise the first active target; otherwise null.
      */
-    fun getSelectedProxyDomain(platform: ProxyPlatform): String? {
-        val key = keyForSelection(platform)
-        val defaultDomain = AlternativeFrontendCatalog.defaultTarget(platform)?.domain
-        val stored = prefs.getString(key, defaultDomain) ?: defaultDomain
-        return resolveActiveSelection(platform, stored)
-    }
+    fun getSelectedProxyDomain(platform: ProxyPlatform): String? =
+        proxyRosterPrefs.getSelectedProxyDomain(platform)
 
-    fun setSelectedProxyDomain(platform: ProxyPlatform, domain: String) {
-        if (domain !in activeDomainStrings(platform)) return
-        prefs.edit { putString(keyForSelection(platform), domain) }
-    }
+    fun setSelectedProxyDomain(platform: ProxyPlatform, domain: String) =
+        proxyRosterPrefs.setSelectedProxyDomain(platform, domain)
+
+    fun clearSelectedProxyDomain(platform: ProxyPlatform) =
+        proxyRosterPrefs.clearSelectedProxyDomain(platform)
 
     fun getCustomProxies(platform: ProxyPlatform): List<String> =
-        readCsvList(keyForCustomProxies(platform))
+        proxyRosterPrefs.getCustomProxies(platform)
 
     @Synchronized
-    fun addCustomProxy(platform: ProxyPlatform, domain: String) {
-        if (matchesRetiredFrontendDomain(domain)) return
-        val current = getCustomProxies(platform)
-        if (domain in current) return
-        persistCustomProxies(platform, current + domain)
-    }
+    fun addCustomProxy(platform: ProxyPlatform, domain: String) =
+        proxyRosterPrefs.addCustomProxy(platform, domain)
 
     @Synchronized
-    fun removeCustomProxy(platform: ProxyPlatform, domain: String) {
-        val current = getCustomProxies(platform)
-        if (domain !in current) return
-        val updated = current - domain
-        val browserPreference = readBrowserFrontendPreference(platform)
-        val clearsBrowserChoice = browserPreference.targetId == "custom:$domain"
-        val editor = prefs.edit()
-        if (updated.isEmpty()) editor.remove(keyForCustomProxies(platform))
-        else editor.putString(keyForCustomProxies(platform), updated.joinToString(","))
-        if (clearsBrowserChoice) {
-            editor.putString(
-                keyForBrowserFrontendMode(platform),
-                BrowserConversionMode.CLEAN_ONLY.name,
-            )
-            editor.remove(keyForBrowserFrontendTarget(platform))
-        }
-        if (!editor.commit()) return
-        updateProxyRosterCustoms(platform, updated)
-        BrowserViewGate.invalidate()
-    }
-
-    private fun persistCustomProxies(platform: ProxyPlatform, proxies: List<String>) {
-        if (!prefs.edit().putString(keyForCustomProxies(platform), proxies.joinToString(",")).commit()) {
-            return
-        }
-        updateProxyRosterCustoms(platform, proxies)
-        BrowserViewGate.invalidate()
-    }
-
-    private fun updateProxyRosterCustoms(platform: ProxyPlatform, proxies: List<String>) {
-        ProxyRoster.setCustomProxies(platform, proxies)
-        when (platform) {
-            ProxyPlatform.INSTAGRAM -> InstagramProxyStore.setCustomProxies(proxies)
-            ProxyPlatform.TIKTOK -> TikTokProxyStore.setCustomProxies(proxies)
-            else -> Unit
-        }
-    }
+    fun removeCustomProxy(platform: ProxyPlatform, domain: String) =
+        proxyRosterPrefs.removeCustomProxy(platform, domain)
 
     fun getDisabledBuiltIns(platform: ProxyPlatform): Set<String> =
-        readCsvSet(keyForDisabledBuiltIns(platform))
+        proxyRosterPrefs.getDisabledBuiltIns(platform)
 
     @Synchronized
-    fun disableBuiltIn(platform: ProxyPlatform, id: String) {
-        val current = getDisabledBuiltIns(platform)
-        if (id in current) return
-        val newDisabled = current + id
-
-        ProxyRoster.setDisabledBuiltIns(platform, newDisabled)
-        val disabledTarget = AlternativeFrontendCatalog.byId(id)
-        val selectionKey = keyForSelection(platform)
-        val storedSelection = prefs.getString(selectionKey, null)
-        val needsReselect = disabledTarget != null && storedSelection == disabledTarget.domain
-        val nextSelection = if (needsReselect) resolveActiveSelection(platform, null) else null
-
-        val editor = prefs.edit().putString(
-            keyForDisabledBuiltIns(platform),
-            newDisabled.joinToString(","),
-        )
-        if (needsReselect) {
-            if (nextSelection != null) {
-                editor.putString(selectionKey, nextSelection)
-            } else {
-                editor.remove(selectionKey)
-            }
-        }
-        if (!editor.commit()) {
-            ProxyRoster.setDisabledBuiltIns(platform, current)
-            return
-        }
-        BrowserViewGate.invalidate()
-    }
+    fun disableBuiltIn(platform: ProxyPlatform, id: String) =
+        proxyRosterPrefs.disableBuiltIn(platform, id)
 
     @Synchronized
-    fun enableBuiltIn(platform: ProxyPlatform, id: String) {
-        val current = getDisabledBuiltIns(platform)
-        if (id !in current) return
-        val updated = current - id
-        ProxyRoster.setDisabledBuiltIns(platform, updated)
-        val editor = prefs.edit()
-        if (updated.isEmpty()) {
-            editor.remove(keyForDisabledBuiltIns(platform))
-        } else {
-            editor.putString(keyForDisabledBuiltIns(platform), updated.joinToString(","))
-        }
-        if (!editor.commit()) {
-            ProxyRoster.setDisabledBuiltIns(platform, current)
-            return
-        }
-        BrowserViewGate.invalidate()
-    }
-
-    fun clearSelectedProxyDomain(platform: ProxyPlatform) {
-        prefs.edit { remove(keyForSelection(platform)) }
-    }
+    fun enableBuiltIn(platform: ProxyPlatform, id: String) =
+        proxyRosterPrefs.enableBuiltIn(platform, id)
 
     @Synchronized
-    fun restoreBuiltIns(platform: ProxyPlatform) {
-        if (!prefs.edit().remove(keyForDisabledBuiltIns(platform)).commit()) return
-        ProxyRoster.setDisabledBuiltIns(platform, emptySet())
-        BrowserViewGate.invalidate()
-    }
+    fun restoreBuiltIns(platform: ProxyPlatform) =
+        proxyRosterPrefs.restoreBuiltIns(platform)
 
     /**
      * Re-enables only the built-in READER targets for [platform]. Disabled embed or
@@ -475,122 +258,83 @@ class PreferencesManager(context: Context) {
      * not resurrect targets the user removed from the Main/Share pickers.
      */
     @Synchronized
-    fun restoreBuiltInReaders(platform: ProxyPlatform) {
-        val readerIds = AlternativeFrontendCatalog.builtInReaders(platform).map { it.id }.toSet()
-        setDisabledBuiltIns(platform, getDisabledBuiltIns(platform) - readerIds)
-    }
+    fun restoreBuiltInReaders(platform: ProxyPlatform) =
+        proxyRosterPrefs.restoreBuiltInReaders(platform)
 
     /**
      * Overwrites the disabled built-in set for [platform] in both prefs and
      * [ProxyRoster]. Used to roll back an unsaved in-dialog roster restore.
      */
     @Synchronized
-    fun setDisabledBuiltIns(platform: ProxyPlatform, ids: Set<String>) {
-        if (ids == getDisabledBuiltIns(platform)) return
-        val editor = prefs.edit()
-        if (ids.isEmpty()) editor.remove(keyForDisabledBuiltIns(platform))
-        else editor.putString(keyForDisabledBuiltIns(platform), ids.joinToString(","))
-        if (!editor.commit()) return
-        ProxyRoster.setDisabledBuiltIns(platform, ids)
-        BrowserViewGate.invalidate()
-    }
+    fun setDisabledBuiltIns(platform: ProxyPlatform, ids: Set<String>) =
+        proxyRosterPrefs.setDisabledBuiltIns(platform, ids)
+
+    // ---------------------------------------------------------------------
+    // Platform conversion toggles & legacy IG/TikTok convenience facades
+    // ---------------------------------------------------------------------
 
     /** Tracking cleaning is a core app invariant and cannot be disabled. */
     fun isCleanTrackingEnabled(): Boolean = true
 
-    /**
-     * Check if Twitter/X URL conversion is enabled
-     */
-    fun isConvertTwitterEnabled(): Boolean {
-        return prefs.getBoolean(KEY_CONVERT_TWITTER, true)
-    }
+    /** Check if Twitter/X URL conversion is enabled. */
+    fun isConvertTwitterEnabled(): Boolean = prefs.getBoolean(KEY_CONVERT_TWITTER, true)
 
-    /**
-     * Set whether Twitter/X URL conversion is enabled
-     */
+    /** Set whether Twitter/X URL conversion is enabled. */
     fun setConvertTwitterEnabled(enabled: Boolean) {
         prefs.edit { putBoolean(KEY_CONVERT_TWITTER, enabled) }
     }
-    
-    /**
-     * Check if Instagram URL conversion is enabled
-     */
-    fun isConvertInstagramEnabled(): Boolean {
-        return prefs.getBoolean(KEY_CONVERT_INSTAGRAM, true)
-    }
 
-    /**
-     * Set whether Instagram URL conversion is enabled
-     */
+    /** Check if Instagram URL conversion is enabled. */
+    fun isConvertInstagramEnabled(): Boolean = prefs.getBoolean(KEY_CONVERT_INSTAGRAM, true)
+
+    /** Set whether Instagram URL conversion is enabled. */
     fun setConvertInstagramEnabled(enabled: Boolean) {
         prefs.edit { putBoolean(KEY_CONVERT_INSTAGRAM, enabled) }
     }
 
-    /**
-     * Check if TikTok URL conversion is enabled
-     */
-    fun isConvertTikTokEnabled(): Boolean {
-        return prefs.getBoolean(KEY_CONVERT_TIKTOK, true)
-    }
+    /** Check if TikTok URL conversion is enabled. */
+    fun isConvertTikTokEnabled(): Boolean = prefs.getBoolean(KEY_CONVERT_TIKTOK, true)
 
-    /**
-     * Set whether TikTok URL conversion is enabled
-     */
+    /** Set whether TikTok URL conversion is enabled. */
     fun setConvertTikTokEnabled(enabled: Boolean) {
         prefs.edit { putBoolean(KEY_CONVERT_TIKTOK, enabled) }
     }
 
-    /**
-     * Check if Bluesky post URL conversion is enabled.
-     */
-    fun isConvertBlueskyEnabled(): Boolean {
-        return prefs.getBoolean(KEY_CONVERT_BLUESKY, true)
-    }
+    /** Check if Bluesky post URL conversion is enabled. */
+    fun isConvertBlueskyEnabled(): Boolean = prefs.getBoolean(KEY_CONVERT_BLUESKY, true)
 
-    /**
-     * Set whether Bluesky post URL conversion is enabled.
-     */
+    /** Set whether Bluesky post URL conversion is enabled. */
     fun setConvertBlueskyEnabled(enabled: Boolean) {
         prefs.edit { putBoolean(KEY_CONVERT_BLUESKY, enabled) }
     }
 
-    /**
-     * Check if Facebook URL conversion is enabled (independent from Instagram since v2).
-     */
-    fun isConvertFacebookEnabled(): Boolean {
-        return prefs.getBoolean(KEY_CONVERT_FACEBOOK, true)
-    }
+    /** Check if Facebook URL conversion is enabled (independent from Instagram since v2). */
+    fun isConvertFacebookEnabled(): Boolean = prefs.getBoolean(KEY_CONVERT_FACEBOOK, true)
 
-    /**
-     * Set whether Facebook URL conversion is enabled.
-     */
+    /** Set whether Facebook URL conversion is enabled. */
     fun setConvertFacebookEnabled(enabled: Boolean) {
         prefs.edit { putBoolean(KEY_CONVERT_FACEBOOK, enabled) }
     }
 
-    fun isConvertRedditEnabled(): Boolean =
-        prefs.getBoolean(KEY_CONVERT_REDDIT, false)
+    fun isConvertRedditEnabled(): Boolean = prefs.getBoolean(KEY_CONVERT_REDDIT, false)
 
     fun setConvertRedditEnabled(enabled: Boolean) {
         prefs.edit { putBoolean(KEY_CONVERT_REDDIT, enabled) }
     }
 
-    fun isConvertYoutubeEnabled(): Boolean =
-        prefs.getBoolean(KEY_CONVERT_YOUTUBE, false)
+    fun isConvertYoutubeEnabled(): Boolean = prefs.getBoolean(KEY_CONVERT_YOUTUBE, false)
 
     fun setConvertYoutubeEnabled(enabled: Boolean) {
         prefs.edit { putBoolean(KEY_CONVERT_YOUTUBE, enabled) }
     }
 
-    fun isConvertPinterestEnabled(): Boolean =
-        prefs.getBoolean(KEY_CONVERT_PINTEREST, false)
+    fun isConvertPinterestEnabled(): Boolean = prefs.getBoolean(KEY_CONVERT_PINTEREST, false)
 
     fun setConvertPinterestEnabled(enabled: Boolean) {
         prefs.edit { putBoolean(KEY_CONVERT_PINTEREST, enabled) }
     }
 
-    fun isConvertThreadsEnabled(): Boolean =
-        prefs.getBoolean(KEY_CONVERT_THREADS, false)
+    fun isConvertThreadsEnabled(): Boolean = prefs.getBoolean(KEY_CONVERT_THREADS, false)
 
     fun setConvertThreadsEnabled(enabled: Boolean) {
         prefs.edit { putBoolean(KEY_CONVERT_THREADS, enabled) }
@@ -610,11 +354,8 @@ class PreferencesManager(context: Context) {
         setSelectedProxyDomain(ProxyPlatform.INSTAGRAM, domain)
     }
 
-    /**
-     * User-defined custom Instagram proxies (persisted comma-separated).
-     */
-    fun getCustomInstagramProxies(): List<String> =
-        getCustomProxies(ProxyPlatform.INSTAGRAM)
+    /** User-defined custom Instagram proxies (persisted comma-separated). */
+    fun getCustomInstagramProxies(): List<String> = getCustomProxies(ProxyPlatform.INSTAGRAM)
 
     /**
      * Add a custom Instagram proxy. The caller is expected to pass a domain that
@@ -646,11 +387,8 @@ class PreferencesManager(context: Context) {
         setSelectedProxyDomain(ProxyPlatform.TIKTOK, domain)
     }
 
-    /**
-     * User-defined custom TikTok proxies (persisted comma-separated).
-     */
-    fun getCustomTikTokProxies(): List<String> =
-        getCustomProxies(ProxyPlatform.TIKTOK)
+    /** User-defined custom TikTok proxies (persisted comma-separated). */
+    fun getCustomTikTokProxies(): List<String> = getCustomProxies(ProxyPlatform.TIKTOK)
 
     /**
      * Add a custom TikTok proxy. The caller is expected to pass a domain that
@@ -668,6 +406,10 @@ class PreferencesManager(context: Context) {
         removeCustomProxy(ProxyPlatform.TIKTOK, domain)
     }
 
+    // ---------------------------------------------------------------------
+    // Appearance, custom rules, share actions, and history settings
+    // ---------------------------------------------------------------------
+
     /**
      * Get the selected theme mode: [THEME_MODE_SYSTEM] (default), [THEME_MODE_LIGHT]
      * or [THEME_MODE_DARK].
@@ -681,16 +423,12 @@ class PreferencesManager(context: Context) {
         }
     }
 
-    /**
-     * Persist the selected theme mode.
-     */
+    /** Persist the selected theme mode. */
     fun setThemeMode(mode: String) {
         prefs.edit { putString(KEY_THEME_MODE, mode) }
     }
 
-    /**
-     * Returns the selected dominant hand. Unknown values safely fall back to right-handed.
-     */
+    /** Returns the selected dominant hand. Unknown values safely fall back to right-handed. */
     fun getDominantHand(): String {
         return when (val stored = prefs.getString(KEY_DOMINANT_HAND, DOMINANT_HAND_RIGHT)) {
             DOMINANT_HAND_RIGHT, DOMINANT_HAND_LEFT -> stored
@@ -698,24 +436,20 @@ class PreferencesManager(context: Context) {
         }
     }
 
-    /**
-     * Persists only supported dominant-hand values.
-     */
+    /** Persists only supported dominant-hand values. */
     fun setDominantHand(hand: String) {
         if (hand != DOMINANT_HAND_RIGHT && hand != DOMINANT_HAND_LEFT) return
         prefs.edit { putString(KEY_DOMINANT_HAND, hand) }
     }
 
-    fun areCustomRulesEnabled(): Boolean =
-        prefs.getBoolean(KEY_CUSTOM_RULES_ENABLED, false)
+    fun areCustomRulesEnabled(): Boolean = prefs.getBoolean(KEY_CUSTOM_RULES_ENABLED, false)
 
     fun setCustomRulesEnabled(enabled: Boolean) {
         prefs.edit { putBoolean(KEY_CUSTOM_RULES_ENABLED, enabled) }
         BrowserViewGate.invalidate()
     }
 
-    fun isAutoCopySharedLinksEnabled(): Boolean =
-        prefs.getBoolean(KEY_AUTO_COPY_SHARED_LINKS, false)
+    fun isAutoCopySharedLinksEnabled(): Boolean = prefs.getBoolean(KEY_AUTO_COPY_SHARED_LINKS, false)
 
     fun setAutoCopySharedLinksEnabled(enabled: Boolean) {
         prefs.edit { putBoolean(KEY_AUTO_COPY_SHARED_LINKS, enabled) }
@@ -730,29 +464,18 @@ class PreferencesManager(context: Context) {
         prefs.edit { putString(KEY_SHARE_AFTER_CLEAN_ACTION, action.name) }
     }
 
-    fun customRulesEnabledFlow(): Flow<Boolean> =
-        booleanFlow(KEY_CUSTOM_RULES_ENABLED, false)
+    fun customRulesEnabledFlow(): Flow<Boolean> = booleanFlow(KEY_CUSTOM_RULES_ENABLED, false)
 
-    /**
-     * Check if history is enabled
-     */
-    fun isHistoryEnabled(): Boolean {
-        return prefs.getBoolean(KEY_HISTORY_ENABLED, true) // Enabled by default
-    }
-    
-    /**
-     * Set whether history is enabled
-     */
+    /** Check if history is enabled. */
+    fun isHistoryEnabled(): Boolean = prefs.getBoolean(KEY_HISTORY_ENABLED, true) // Enabled by default
+
+    /** Set whether history is enabled. */
     fun setHistoryEnabled(enabled: Boolean) {
         prefs.edit { putBoolean(KEY_HISTORY_ENABLED, enabled) }
     }
-    
-    /**
-     * Get maximum number of history entries to keep
-     */
-    fun getMaxHistoryEntries(): Int {
-        return prefs.getInt(KEY_MAX_HISTORY_ENTRIES, DEFAULT_MAX_HISTORY_ENTRIES)
-    }
+
+    /** Get maximum number of history entries to keep. */
+    fun getMaxHistoryEntries(): Int = prefs.getInt(KEY_MAX_HISTORY_ENTRIES, DEFAULT_MAX_HISTORY_ENTRIES)
 
     /**
      * Returns the raw legacy value only when it is outside the currently supported range.
@@ -763,8 +486,7 @@ class PreferencesManager(context: Context) {
             it in Constants.MIN_HISTORY_ENTRIES..Constants.MAX_HISTORY_ENTRIES
         }
 
-    fun isHistoryLimitMigrationPending(): Boolean =
-        getPendingLegacyHistoryLimit() != null
+    fun isHistoryLimitMigrationPending(): Boolean = getPendingLegacyHistoryLimit() != null
 
     fun getSupportedHistoryLimit(): Int =
         getMaxHistoryEntries().coerceIn(
@@ -777,72 +499,56 @@ class PreferencesManager(context: Context) {
         require(limit !in Constants.MIN_HISTORY_ENTRIES..Constants.MAX_HISTORY_ENTRIES)
         return prefs.edit().putInt(KEY_MAX_HISTORY_ENTRIES, limit).commit()
     }
-    
-    /**
-     * Set maximum number of history entries to keep
-     */
+
+    /** Set maximum number of history entries to keep. */
     fun setMaxHistoryEntries(maxEntries: Int) {
         require(maxEntries in Constants.MIN_HISTORY_ENTRIES..Constants.MAX_HISTORY_ENTRIES) {
             "History limit is outside the supported range"
         }
         prefs.edit { putInt(KEY_MAX_HISTORY_ENTRIES, maxEntries) }
     }
-    
-    /**
-     * Check if browser mode is enabled
-     */
-    fun isBrowserModeEnabled(): Boolean {
-        return prefs.getBoolean(KEY_BROWSER_ENABLED, false)
-    }
-    
-    /**
-     * Set whether browser mode is enabled
-     */
+
+    // ---------------------------------------------------------------------
+    // Browser Mode settings & routing preferences
+    // ---------------------------------------------------------------------
+
+    /** Check if browser mode is enabled. */
+    fun isBrowserModeEnabled(): Boolean = prefs.getBoolean(KEY_BROWSER_ENABLED, false)
+
+    /** Set whether browser mode is enabled. */
     fun setBrowserModeEnabled(enabled: Boolean): Boolean {
         val committed = prefs.edit().putBoolean(KEY_BROWSER_ENABLED, enabled).commit()
         BrowserViewGate.invalidate()
         return committed
     }
 
-    fun isConfigurationStatusWidgetEnabled(): Boolean {
-        return prefs.getBoolean(KEY_SHOW_CONFIGURATION_STATUS_WIDGET, true)
-    }
+    fun isConfigurationStatusWidgetEnabled(): Boolean =
+        prefs.getBoolean(KEY_SHOW_CONFIGURATION_STATUS_WIDGET, true)
 
     fun setConfigurationStatusWidgetEnabled(enabled: Boolean) {
         prefs.edit { putBoolean(KEY_SHOW_CONFIGURATION_STATUS_WIDGET, enabled) }
     }
-    
-    /**
-     * Get the action mode (ask or priority)
-     */
-    fun getActionMode(): String {
-        return prefs.getString(KEY_ACTION_MODE, ACTION_MODE_ASK) ?: ACTION_MODE_ASK
-    }
-    
-    /**
-     * Set the action mode
-     */
+
+    /** Get the action mode (ask or priority). */
+    fun getActionMode(): String = prefs.getString(KEY_ACTION_MODE, ACTION_MODE_ASK) ?: ACTION_MODE_ASK
+
+    /** Set the action mode. */
     fun setActionMode(mode: String) {
         prefs.edit { putString(KEY_ACTION_MODE, mode) }
         BrowserViewGate.invalidate()
     }
-    
-    /**
-     * Get the action priority list
-     */
+
+    /** Get the action priority list. */
     fun getActionPriority(): List<String> {
         val priorityString = prefs.getString(KEY_ACTION_PRIORITY, null)
         return if (priorityString.isNullOrEmpty()) {
-            // Default priority order
             listOf(ACTION_NATIVE_APP, ACTION_BROWSER, ACTION_SHARE_MENU, ACTION_CLIPBOARD)
         } else {
             priorityString.split(",")
         }
     }
-    
-    /**
-     * Set the action priority list
-     */
+
+    /** Set the action priority list. */
     fun setActionPriority(priority: List<String>) {
         prefs.edit { putString(KEY_ACTION_PRIORITY, priority.joinToString(",")) }
         BrowserViewGate.invalidate()
@@ -867,47 +573,13 @@ class PreferencesManager(context: Context) {
         if (committed) BrowserViewGate.invalidate()
         return committed
     }
-    
-    fun getBrowserFrontendPreferences(): Map<ProxyPlatform, BrowserFrontendPreference> =
-        ProxyPlatform.entries.associateWith(::readBrowserFrontendPreference)
 
-    private fun readBrowserFrontendPreference(platform: ProxyPlatform): BrowserFrontendPreference {
-        val mode = prefs.getString(keyForBrowserFrontendMode(platform), null)
-            ?.let { raw -> BrowserConversionMode.entries.firstOrNull { it.name == raw } }
-            ?: BrowserConversionMode.CLEAN_ONLY
-        val targetId = prefs.getString(keyForBrowserFrontendTarget(platform), null)
-        val candidate = BrowserFrontendPreference(mode, targetId)
-        return candidate.takeIf {
-            BrowserFrontendPolicy.isCombinationAllowed(platform, it, knownBrowserTargets(platform))
-        } ?: BrowserFrontendPreference.CLEAN_ONLY
-    }
+    fun getBrowserFrontendPreferences(): Map<ProxyPlatform, BrowserFrontendPreference> =
+        browserFrontendPrefs.getPreferences()
 
     /** True when persisted Browser state cannot be interpreted without silently changing it. */
-    fun hasInvalidBrowserFrontendPreferences(): Boolean = browserPreferenceWriteFailed || ProxyPlatform.entries.any { platform ->
-        val rawMode = prefs.getString(keyForBrowserFrontendMode(platform), null)
-        val mode = rawMode?.let { value ->
-            BrowserConversionMode.entries.firstOrNull { it.name == value }
-        } ?: return@any true
-        val targetId = prefs.getString(keyForBrowserFrontendTarget(platform), null)
-        !BrowserFrontendPolicy.isCombinationAllowed(
-            platform,
-            BrowserFrontendPreference(mode, targetId),
-            knownBrowserTargets(platform),
-        )
-    }
-
-    private fun knownBrowserTargets(
-        platform: ProxyPlatform,
-        customDomains: List<String> = getCustomProxies(platform),
-    ): List<FrontendTarget> = AlternativeFrontendCatalog.builtIn(platform) + customDomains.map { domain ->
-        FrontendTarget(
-            id = "custom:$domain",
-            platform = platform,
-            domain = domain,
-            role = FrontendRole.READER,
-            allowNativeApp = false,
-        )
-    }
+    fun hasInvalidBrowserFrontendPreferences(): Boolean =
+        browserFrontendPrefs.hasInvalidPreferences()
 
     /**
      * Atomically saves only touched Browser choices and optional built-in restores.
@@ -924,305 +596,76 @@ class PreferencesManager(context: Context) {
         expectedDisabledBuiltIns: Map<ProxyPlatform, Set<String>> = emptyMap(),
         selectedProxyDomains: Map<ProxyPlatform, String?> = emptyMap(),
         expectedSelectedProxyDomains: Map<ProxyPlatform, String?> = emptyMap(),
-    ): Boolean {
-        val touched = (
-            changes.keys +
-                restoreBuiltInIds.keys +
-                customProxyOverrides.keys +
-                disabledBuiltInOverrides.keys +
-                selectedProxyDomains.keys
-            ).toSet()
-        val current = getBrowserFrontendPreferences()
-        if (touched.any { expected[it] == null || expected[it] != current[it] }) return false
+    ): Boolean = browserFrontendPrefs.savePreferences(
+        changes = changes,
+        expected = expected,
+        restoreBuiltInIds = restoreBuiltInIds,
+        customProxyOverrides = customProxyOverrides,
+        expectedCustomProxies = expectedCustomProxies,
+        disabledBuiltInOverrides = disabledBuiltInOverrides,
+        expectedDisabledBuiltIns = expectedDisabledBuiltIns,
+        selectedProxyDomains = selectedProxyDomains,
+        expectedSelectedProxyDomains = expectedSelectedProxyDomains,
+    )
 
-        val currentCustom = ProxyPlatform.entries.associateWith { getCustomProxies(it) }
-        if (customProxyOverrides.keys.any { platform ->
-                !expectedCustomProxies.containsKey(platform) ||
-                    expectedCustomProxies[platform] != currentCustom[platform]
-            }
-        ) return false
-
-        val currentDisabled = ProxyPlatform.entries.associateWith { getDisabledBuiltIns(it) }
-        if (disabledBuiltInOverrides.keys.any { platform ->
-                !expectedDisabledBuiltIns.containsKey(platform) ||
-                    expectedDisabledBuiltIns[platform] != currentDisabled[platform]
-            }
-        ) return false
-
-        val currentSelections = ProxyPlatform.entries.associateWith { getSelectedProxyDomain(it) }
-        if (selectedProxyDomains.keys.any { platform ->
-                !expectedSelectedProxyDomains.containsKey(platform) ||
-                    expectedSelectedProxyDomains[platform] != currentSelections[platform]
-            }
-        ) return false
-
-        if (touched.isEmpty()) return true
-
-        val finalCustom = currentCustom.toMutableMap().apply {
-            putAll(customProxyOverrides)
-        }
-        val finalDisabled = currentDisabled.toMutableMap().apply {
-            putAll(disabledBuiltInOverrides)
-            restoreBuiltInIds.forEach { (platform, ids) ->
-                put(platform, this[platform].orEmpty() - ids)
-            }
-        }
-        val finalSelections = currentSelections.toMutableMap().apply {
-            putAll(selectedProxyDomains)
-        }
-        ProxyRoster.validateCustomProxyMap(finalCustom)
-
-        ProxyPlatform.entries.forEach { platform ->
-            val activeDomains = AlternativeFrontendCatalog.builtIn(platform)
-                .filterNot { it.id in finalDisabled[platform].orEmpty() }
-                .map { it.domain } + finalCustom[platform].orEmpty()
-            require(finalSelections[platform].isNullOrBlank() ||
-                finalSelections[platform] in activeDomains
-            ) { "Invalid selected proxy domain for $platform" }
-        }
-
-        val finalBrowser = current.toMutableMap().apply { putAll(changes) }
-        ProxyPlatform.entries.forEach { platform ->
-            val knownTargets = AlternativeFrontendCatalog.builtIn(platform) +
-                finalCustom[platform].orEmpty().map { domain ->
-                    FrontendTarget(
-                        id = "custom:$domain",
-                        platform = platform,
-                        domain = domain,
-                        role = FrontendRole.READER,
-                        allowNativeApp = false,
-                    )
-                }
-            val desired = finalBrowser.getValue(platform)
-            require(
-                BrowserFrontendPolicy.isCombinationAllowed(platform, desired, knownTargets)
-            ) { "Invalid Browser frontend preference for $platform" }
-        }
-
-        restoreBuiltInIds.forEach { (platform, ids) ->
-            ids.forEach { id ->
-                val target = requireNotNull(AlternativeFrontendCatalog.byId(id)) {
-                    "Invalid built-in restore for $platform"
-                }
-                require(target.platform == platform) { "Invalid built-in restore for $platform" }
-                require(
-                    target in BrowserFrontendPolicy.allowedTargets(
-                        platform,
-                        AlternativeFrontendCatalog.builtIn(platform),
-                    ) && target.role in setOf(FrontendRole.READER, FrontendRole.EMBED)
-                ) { "Built-in restore is outside the selected Browser category" }
-            }
-        }
-
-        val editor = prefs.edit()
-        changes.forEach { (platform, preference) ->
-            editor.putString(keyForBrowserFrontendMode(platform), preference.mode.name)
-            if (preference.targetId == null) {
-                editor.remove(keyForBrowserFrontendTarget(platform))
-            } else {
-                editor.putString(keyForBrowserFrontendTarget(platform), preference.targetId)
-            }
-        }
-        val rosterPlatforms = (customProxyOverrides.keys + disabledBuiltInOverrides.keys + restoreBuiltInIds.keys).toSet()
-        customProxyOverrides.forEach { (platform, values) ->
-            if (values.isEmpty()) editor.remove(keyForCustomProxies(platform))
-            else editor.putString(keyForCustomProxies(platform), values.joinToString(","))
-        }
-        val updatedDisabled = rosterPlatforms.associateWith { platform -> finalDisabled[platform].orEmpty() }
-        updatedDisabled.forEach { (platform, ids) ->
-            if (ids.isEmpty()) editor.remove(keyForDisabledBuiltIns(platform))
-            else editor.putString(keyForDisabledBuiltIns(platform), ids.sorted().joinToString(","))
-        }
-        selectedProxyDomains.forEach { (platform, domain) ->
-            if (domain.isNullOrBlank()) editor.remove(keyForSelection(platform))
-            else editor.putString(keyForSelection(platform), domain)
-        }
-        val committed = editor.commit()
-        browserPreferenceWriteFailed = !committed
-        BrowserViewGate.invalidate()
-        if (committed) {
-            customProxyOverrides.forEach { (platform, values) ->
-                updateProxyRosterCustoms(platform, values)
-            }
-            updatedDisabled.forEach { (platform, ids) -> ProxyRoster.setDisabledBuiltIns(platform, ids) }
-        }
-        return committed
-    }
-
-    fun browserFrontendFingerprint(): String {
-        val browser = getBrowserFrontendPreferences()
-        val canonical = buildString {
-            append("v2|")
-            append(isBrowserModeEnabled()).append('|')
-            append(getActionMode()).append('|')
-            append(getActionPriority().joinToString(",")).append('|')
-            append(getPreferredBrowserPackage().orEmpty()).append('|')
-            append(areCustomRulesEnabled()).append('|')
-            getRememberedRoutes().toSortedMap().forEach { (host, route) ->
-                append(host).append(':')
-                append(route.kind.wireName).append(':')
-                append(route.packageName).append('|')
-            }
-            ProxyPlatform.entries.forEach { platform ->
-                val preference = browser.getValue(platform)
-                append(platform.name).append(':')
-                append(preference.mode.name).append(':')
-                append(preference.targetId.orEmpty()).append(':')
-                append(getCustomProxies(platform).joinToString(",")).append(':')
-                append(getDisabledBuiltIns(platform).sorted().joinToString(",")).append('|')
-            }
-        }
-        return MessageDigest.getInstance("SHA-256")
-            .digest(canonical.toByteArray(Charsets.UTF_8))
-            .joinToString("") { "%02x".format(it.toInt() and 0xff) }
-    }
+    fun browserFrontendFingerprint(): String = browserFrontendPrefs.fingerprint()
 
     // Compatibility adapters for callers being migrated to the map API.
     fun isBrowserConvertTwitterEnabled(): Boolean = isBrowserPrivacyConversionEnabled(ProxyPlatform.X)
     fun setBrowserConvertTwitterEnabled(enabled: Boolean) =
-        setLegacyBrowserReaderEnabled(ProxyPlatform.X, enabled)
+        browserFrontendPrefs.setLegacyBrowserReaderEnabled(ProxyPlatform.X, enabled)
     fun isBrowserConvertBlueskyEnabled(): Boolean =
         isBrowserPrivacyConversionEnabled(ProxyPlatform.BLUESKY)
     fun setBrowserConvertBlueskyEnabled(enabled: Boolean) =
-        setLegacyBrowserReaderEnabled(ProxyPlatform.BLUESKY, enabled)
+        browserFrontendPrefs.setLegacyBrowserReaderEnabled(ProxyPlatform.BLUESKY, enabled)
     fun isBrowserConvertRedditEnabled(): Boolean =
         isBrowserPrivacyConversionEnabled(ProxyPlatform.REDDIT)
     fun setBrowserConvertRedditEnabled(enabled: Boolean) =
-        setLegacyBrowserReaderEnabled(ProxyPlatform.REDDIT, enabled)
+        browserFrontendPrefs.setLegacyBrowserReaderEnabled(ProxyPlatform.REDDIT, enabled)
     fun isBrowserConvertPinterestEnabled(): Boolean =
         isBrowserPrivacyConversionEnabled(ProxyPlatform.PINTEREST)
     fun setBrowserConvertPinterestEnabled(enabled: Boolean) =
-        setLegacyBrowserReaderEnabled(ProxyPlatform.PINTEREST, enabled)
-
-    private fun setLegacyBrowserReaderEnabled(platform: ProxyPlatform, enabled: Boolean) {
-        val expected = getBrowserFrontendPreferences()
-        val previous = expected.getValue(platform)
-        val preference = if (enabled) {
-            val retainedReaderId = previous.targetId?.takeIf { id ->
-                AlternativeFrontendCatalog.byId(id)?.let { target ->
-                    target.platform == platform && target.role == FrontendRole.READER
-                } == true
-            }
-            BrowserFrontendPreference(
-                BrowserConversionMode.READER,
-                retainedReaderId,
-            )
-        } else {
-            BrowserFrontendPreference(BrowserConversionMode.CLEAN_ONLY, previous.targetId)
-        }
-        saveBrowserFrontendPreferences(mapOf(platform to preference), expected)
-    }
+        browserFrontendPrefs.setLegacyBrowserReaderEnabled(ProxyPlatform.PINTEREST, enabled)
 
     fun isBrowserPrivacyConversionEnabled(platform: ProxyPlatform): Boolean =
-        getBrowserFrontendPreferences()[platform]?.mode == BrowserConversionMode.READER
+        browserFrontendPrefs.isBrowserPrivacyConversionEnabled(platform)
 
-    fun setBrowserPrivacyTargetId(platform: ProxyPlatform, targetId: String) {
-        val target = AlternativeFrontendCatalog.byId(targetId)
-        if (target == null || target.platform != platform || target.role != FrontendRole.READER) {
-            Timber.w("Ignoring invalid browser privacy target id=%s for platform=%s", targetId, platform)
-            return
-        }
-        val expected = getBrowserFrontendPreferences()
-        saveBrowserFrontendPreferences(
-            mapOf(platform to BrowserFrontendPreference(BrowserConversionMode.READER, targetId)),
-            expected,
-        )
-    }
+    fun setBrowserPrivacyTargetId(platform: ProxyPlatform, targetId: String) =
+        browserFrontendPrefs.setBrowserPrivacyTargetId(platform, targetId)
 
     fun getBrowserPrivacyTargetId(platform: ProxyPlatform): String? =
-        getBrowserFrontendPreferences()[platform]
-            ?.targetId
-            ?.takeIf { id ->
-                AlternativeFrontendCatalog.byId(id)?.let { target ->
-                    target.platform == platform && target.role == FrontendRole.READER
-                } == true
-            }
+        browserFrontendPrefs.getBrowserPrivacyTargetId(platform)
 
-    fun resolveBrowserPrivacyTarget(platform: ProxyPlatform): FrontendTarget? {
-        val storedId = getBrowserPrivacyTargetId(platform)
-        return BrowserFrontendPolicy.resolve(
-            platform,
-            BrowserFrontendPreference(BrowserConversionMode.READER, storedId),
-            ProxyRoster.activeTargets(platform),
-        )
-    }
+    fun resolveBrowserPrivacyTarget(platform: ProxyPlatform): FrontendTarget? =
+        browserFrontendPrefs.resolveBrowserPrivacyTarget(platform)
 
-    fun resolveBrowserPrivacySelections(): Map<ProxyPlatform, String?> {
-        val preferences = getBrowserFrontendPreferences()
-        return ProxyPlatform.entries.associateWith { platform ->
-            BrowserFrontendPolicy.resolve(
-                platform,
-                preferences.getValue(platform),
-                ProxyRoster.activeTargets(platform),
-            )?.domain
-        }
-    }
+    fun resolveBrowserPrivacySelections(): Map<ProxyPlatform, String?> =
+        browserFrontendPrefs.resolveBrowserPrivacySelections()
 
-    fun normalizeRoutingHost(raw: String?): String? = RememberedRouteValidator.normalizeHost(raw)
+    // ---------------------------------------------------------------------
+    // Remembered per-host routes
+    // ---------------------------------------------------------------------
 
-    fun getRememberedRoutes(): Map<String, RememberedRoute> = readRememberedRoutes()
+    fun normalizeRoutingHost(raw: String?): String? = rememberedRoutesPrefs.normalizeRoutingHost(raw)
 
-    fun getRememberedRoute(host: String): RememberedRoute? {
-        val normalizedHost = RememberedRouteValidator.normalizeHost(host) ?: return null
-        return readRememberedRoutes()[normalizedHost]
-    }
+    fun getRememberedRoutes(): Map<String, RememberedRoute> = rememberedRoutesPrefs.getRememberedRoutes()
 
-    fun getRememberedRouteCount(): Int = readRememberedRoutes().size
+    fun getRememberedRoute(host: String): RememberedRoute? = rememberedRoutesPrefs.getRememberedRoute(host)
 
-    fun setRememberedRoute(host: String, route: RememberedRoute): Boolean {
-        val normalizedHost = RememberedRouteValidator.normalizeHost(host) ?: return false
-        if (!RememberedRouteValidator.canSaveRoute(appContext, route.packageName)) {
-            return false
-        }
-        val current = readRememberedRoutes().toMutableMap()
-        if (normalizedHost !in current && current.size >= Constants.MAX_REMEMBERED_ROUTES) {
-            return false
-        }
-        current[normalizedHost] = route
-        return writeRememberedRoutes(current)
-    }
+    fun getRememberedRouteCount(): Int = rememberedRoutesPrefs.getRememberedRouteCount()
 
-    fun removeRememberedRoute(host: String) {
-        val normalizedHost = RememberedRouteValidator.normalizeHost(host) ?: return
-        val current = readRememberedRoutes()
-        if (normalizedHost !in current) return
-        writeRememberedRoutes(current - normalizedHost)
-    }
+    fun setRememberedRoute(host: String, route: RememberedRoute): Boolean =
+        rememberedRoutesPrefs.setRememberedRoute(host, route)
 
-    fun clearRememberedRoutes() {
-        prefs.edit { remove(KEY_REMEMBERED_ROUTES) }
-        BrowserViewGate.invalidate()
-    }
+    fun removeRememberedRoute(host: String) = rememberedRoutesPrefs.removeRememberedRoute(host)
 
-    fun exportSettingsSnapshot(): SettingsSnapshot = SettingsSnapshot(
-        cleanTracking = isCleanTrackingEnabled(),
-        convertTwitter = isConvertTwitterEnabled(),
-        convertInstagram = isConvertInstagramEnabled(),
-        convertTikTok = isConvertTikTokEnabled(),
-        convertBluesky = isConvertBlueskyEnabled(),
-        convertFacebook = isConvertFacebookEnabled(),
-        convertReddit = isConvertRedditEnabled(),
-        convertYoutube = isConvertYoutubeEnabled(),
-        convertPinterest = isConvertPinterestEnabled(),
-        convertThreads = isConvertThreadsEnabled(),
-        customRulesEnabled = areCustomRulesEnabled(),
-        historyEnabled = isHistoryEnabled(),
-        maxHistoryEntries = getSupportedHistoryLimit(),
-        themeMode = getThemeMode(),
-        dominantHand = getDominantHand(),
-        browserEnabled = isBrowserModeEnabled(),
-        showConfigurationStatusWidget = isConfigurationStatusWidgetEnabled(),
-        actionMode = getActionMode(),
-        actionPriority = getActionPriority(),
-        proxySelections = ProxyPlatform.entries.associateWith { getSelectedProxyDomain(it) },
-        customProxies = ProxyPlatform.entries.associateWith { getCustomProxies(it) },
-        disabledBuiltIns = ProxyPlatform.entries.associateWith { getDisabledBuiltIns(it) },
-        browserFrontends = getBrowserFrontendPreferences(),
-        rememberedRoutes = getRememberedRoutes(),
-        preferredBrowserPackage = getPreferredBrowserPackage(),
-        autoCopySharedLinks = isAutoCopySharedLinksEnabled(),
-        shareAfterCleanAction = getShareAfterCleanAction(),
-    )
+    fun clearRememberedRoutes() = rememberedRoutesPrefs.clearRememberedRoutes()
+
+    // ---------------------------------------------------------------------
+    // Full settings backup snapshot export / restore
+    // ---------------------------------------------------------------------
+
+    fun exportSettingsSnapshot(): SettingsSnapshot = settingsSnapshotPrefs.exportSettingsSnapshot()
 
     /**
      * Replaces all backed-up settings atomically. Validates the whole snapshot
@@ -1230,127 +673,6 @@ class PreferencesManager(context: Context) {
      * so an invalid snapshot is never partially written.
      */
     @Synchronized
-    fun replaceSettingsSnapshot(snapshot: SettingsSnapshot): Boolean {
-        SettingsSnapshotValidator.validate(snapshot, ownPackageName = appContext.packageName)
-        val editor = prefs.edit()
-        // Retain the backup field for schema compatibility, but never restore
-        // the retired setting that allowed core tracking cleaning to be disabled.
-        editor.putBoolean(KEY_CLEAN_TRACKING, true)
-        editor.putBoolean(KEY_CONVERT_TWITTER, snapshot.convertTwitter)
-        editor.putBoolean(KEY_CONVERT_INSTAGRAM, snapshot.convertInstagram)
-        editor.putBoolean(KEY_CONVERT_TIKTOK, snapshot.convertTikTok)
-        editor.putBoolean(KEY_CONVERT_BLUESKY, snapshot.convertBluesky)
-        editor.putBoolean(KEY_CONVERT_FACEBOOK, snapshot.convertFacebook)
-        editor.putBoolean(KEY_CONVERT_REDDIT, snapshot.convertReddit)
-        editor.putBoolean(KEY_CONVERT_YOUTUBE, snapshot.convertYoutube)
-        editor.putBoolean(KEY_CONVERT_PINTEREST, snapshot.convertPinterest)
-        editor.putBoolean(KEY_CONVERT_THREADS, snapshot.convertThreads)
-        editor.putBoolean(KEY_CUSTOM_RULES_ENABLED, snapshot.customRulesEnabled)
-        editor.putBoolean(KEY_HISTORY_ENABLED, snapshot.historyEnabled)
-        editor.putInt(KEY_MAX_HISTORY_ENTRIES, snapshot.maxHistoryEntries)
-        editor.putString(KEY_THEME_MODE, snapshot.themeMode)
-        editor.putString(KEY_DOMINANT_HAND, snapshot.dominantHand)
-        editor.putBoolean(KEY_BROWSER_ENABLED, snapshot.browserEnabled)
-        editor.putBoolean(
-            KEY_SHOW_CONFIGURATION_STATUS_WIDGET,
-            snapshot.showConfigurationStatusWidget,
-        )
-        editor.putString(KEY_ACTION_MODE, snapshot.actionMode)
-        editor.putString(KEY_ACTION_PRIORITY, snapshot.actionPriority.joinToString(","))
-        if (snapshot.preferredBrowserPackage.isNullOrBlank()) {
-            editor.remove(KEY_PREFERRED_BROWSER_PACKAGE)
-        } else {
-            editor.putString(KEY_PREFERRED_BROWSER_PACKAGE, snapshot.preferredBrowserPackage)
-        }
-        editor.putBoolean(KEY_AUTO_COPY_SHARED_LINKS, snapshot.autoCopySharedLinks)
-        editor.putString(KEY_SHARE_AFTER_CLEAN_ACTION, snapshot.shareAfterCleanAction.name)
-        ProxyPlatform.entries.forEach { platform ->
-            val selection = snapshot.proxySelections[platform]
-            if (selection.isNullOrBlank()) {
-                editor.remove(keyForSelection(platform))
-            } else {
-                editor.putString(keyForSelection(platform), selection)
-            }
-            val custom = snapshot.customProxies[platform].orEmpty()
-            if (custom.isEmpty()) {
-                editor.remove(keyForCustomProxies(platform))
-            } else {
-                editor.putString(keyForCustomProxies(platform), custom.joinToString(","))
-            }
-            val disabled = snapshot.disabledBuiltIns[platform].orEmpty()
-            if (disabled.isEmpty()) {
-                editor.remove(keyForDisabledBuiltIns(platform))
-            } else {
-                editor.putString(keyForDisabledBuiltIns(platform), disabled.joinToString(","))
-            }
-            val browserFrontend = snapshot.browserFrontends.getValue(platform)
-            editor.putString(keyForBrowserFrontendMode(platform), browserFrontend.mode.name)
-            if (browserFrontend.targetId.isNullOrBlank()) {
-                editor.remove(keyForBrowserFrontendTarget(platform))
-            } else {
-                editor.putString(keyForBrowserFrontendTarget(platform), browserFrontend.targetId)
-            }
-        }
-        editor.putBoolean(KEY_BROWSER_FRONTEND_MIGRATED, true)
-
-        val routesJson = JSONObject()
-        snapshot.rememberedRoutes.forEach { (host, route) ->
-            routesJson.put(
-                host,
-                JSONObject()
-                    .put("kind", route.kind.wireName)
-                    .put("packageName", route.packageName)
-            )
-        }
-        editor.putString(KEY_REMEMBERED_ROUTES, routesJson.toString())
-
-        val committed = editor.commit()
-        browserPreferenceWriteFailed = !committed
-        if (committed) {
-            seedProxyRosterFromPrefs()
-        }
-        BrowserViewGate.invalidate()
-        return committed
-    }
-
-    private fun readRememberedRoutes(): Map<String, RememberedRoute> {
-        val stored = prefs.getString(KEY_REMEMBERED_ROUTES, null) ?: return emptyMap()
-        return runCatching {
-            val root = JSONObject(stored)
-            buildMap {
-                val keys = root.keys()
-                while (keys.hasNext()) {
-                    val host = keys.next()
-                    val item = root.getJSONObject(host)
-                    put(
-                        host,
-                        RememberedRoute(
-                            kind = RememberedRouteKind.fromWire(item.getString("kind")),
-                            packageName = item.getString("packageName"),
-                        )
-                    )
-                }
-            }
-        }.getOrElse {
-            // No throwable: JSON parse messages can embed stored host strings.
-            Timber.w("Failed to parse remembered routes; treating as empty")
-            emptyMap()
-        }
-    }
-
-    private fun writeRememberedRoutes(routes: Map<String, RememberedRoute>): Boolean {
-        val json = JSONObject().apply {
-            routes.forEach { (host, route) ->
-                put(
-                    host,
-                    JSONObject()
-                        .put("kind", route.kind.wireName)
-                        .put("packageName", route.packageName)
-                )
-            }
-        }
-        return prefs.edit().putString(KEY_REMEMBERED_ROUTES, json.toString()).commit().also { saved ->
-            if (saved) BrowserViewGate.invalidate()
-        }
-    }
+    fun replaceSettingsSnapshot(snapshot: SettingsSnapshot): Boolean =
+        settingsSnapshotPrefs.replaceSettingsSnapshot(snapshot)
 }

@@ -35,10 +35,19 @@ class CleanerUtilsTest {
     }
     
     @Test
-    fun `test fix URL with path and ampersand but no question mark`() {
-        val malformedUrl = "https://example.com/page&param1=value1&param2=value2"
-        val fixed = CleanerUtils.preprocessUrl(malformedUrl)
-        assertEquals("https://example.com/page?param1=value1&param2=value2", fixed)
+    fun `test preprocess preserves non-tracking ampersand paths`() {
+        listOf(
+            "https://en.wikipedia.org/wiki/AT&T",
+            "https://example.com/page&param1=value1&param2=value2",
+            "https://example.com/catalog/a&b=c",
+            "https://example.com/H&M/shirt",
+            "https://example.com/R&D/page&x=1",
+            "https://example.com/image.jpg&itok=abc123",
+            "https://example.com/page%26utm_source=1",
+            "https://example.com/a&utm_source=x#tab?view=1"
+        ).forEach { url ->
+            assertEquals(url, CleanerUtils.preprocessUrl(url))
+        }
     }
     
     @Test
@@ -57,22 +66,19 @@ class CleanerUtilsTest {
     }
     
     @Test
-    fun `test post process removes trailing delimiters`() {
-        assertEquals("https://example.com", CleanerUtils.postProcessUrl("https://example.com?"))
-        assertEquals("https://example.com", CleanerUtils.postProcessUrl("https://example.com#"))
-        assertEquals("https://example.com", CleanerUtils.postProcessUrl("https://example.com&"))
-        assertEquals("https://example.com", CleanerUtils.postProcessUrl("https://example.com?&#"))
-    }
-    
-    @Test
-    fun `test post process fixes double slashes in path`() {
-        val urlWithDoubleSlash = "https://example.com//path//to///resource"
-        val fixed = CleanerUtils.postProcessUrl(urlWithDoubleSlash)
-        assertEquals("https://example.com/path/to/resource", fixed)
-        
-        // But not in protocol
-        val protocolUrl = "https://example.com/path"
-        assertEquals(protocolUrl, CleanerUtils.postProcessUrl(protocolUrl))
+    fun `test post process preserves valid query values, fragments, path ampersands and nested protocols`() {
+        listOf(
+            "https://example.com/search?q=why?",
+            "https://example.com/page#section&",
+            "https://en.wikipedia.org/wiki/AT&T",
+            "https://example.com/search?q=c%23",
+            "https://example.com/page?q=c#",
+            "https://example.com/redirect?next=https://example.com/a",
+            "https://web.archive.org/web/20260101000000/https://example.com/a",
+            "https://example.com//path//to///resource"
+        ).forEach { url ->
+            assertEquals(url, CleanerUtils.postProcessUrl(url))
+        }
     }
     
     @Test
@@ -83,11 +89,23 @@ class CleanerUtilsTest {
         assertEquals("param=value", query1)
         assertEquals("#section", fragment1)
         
-        // URL with & but no ?
-        val (base2, query2, fragment2) = CleanerUtils.splitUrl("https://example.com&param=value")
+        // URL with tracking & and no ? is split conservatively
+        val (base2, query2, fragment2) = CleanerUtils.splitUrl("https://example.com&utm_source=test")
         assertEquals("https://example.com", base2)
-        assertEquals("param=value", query2)
+        assertEquals("utm_source=test", query2)
         assertEquals("", fragment2)
+
+        // URL with non-tracking & in path stays intact
+        val (base2b, query2b, fragment2b) = CleanerUtils.splitUrl("https://example.com&param=value")
+        assertEquals("https://example.com&param=value", base2b)
+        assertEquals("", query2b)
+        assertEquals("", fragment2b)
+
+        // Fragment before '?' does not treat fragment content as query
+        val (base2c, query2c, fragment2c) = CleanerUtils.splitUrl("https://example.com/page#sec?q=1")
+        assertEquals("https://example.com/page", base2c)
+        assertEquals("", query2c)
+        assertEquals("#sec?q=1", fragment2c)
         
         // URL with no params
         val (base3, query3, fragment3) = CleanerUtils.splitUrl("https://example.com")

@@ -590,6 +590,10 @@ Changes apply when you tap Save.</string>
     <string name="custom_rule_action_template_value">Rewrite template</string>
     <string name="custom_rule_replacement">Regex replacement</string>
     <string name="custom_rule_redirect_decode_mode">Redirect decode mode</string>
+    <string name="custom_rule_decode_none">None</string>
+    <string name="custom_rule_decode_percent_once">Percent decode once</string>
+    <string name="custom_rule_decode_form_once">Form decode once</string>
+    <string name="custom_rule_decode_base64url">Base64URL</string>
     <string name="custom_rule_ignore_case">Ignore case</string>
     <string name="custom_rule_replace_all">Replace all matches</string>
     <string name="custom_rule_stop">Stop remaining rules in this phase after a change</string>
@@ -597,6 +601,8 @@ Changes apply when you tap Save.</string>
     <string name="custom_rule_delete">Delete</string>
     <string name="custom_rule_delete_confirm">Delete “%1$s”?</string>
     <string name="custom_rule_saved">Rule saved</string>
+    <string name="custom_rule_not_found">This custom rule no longer exists</string>
+    <string name="custom_rule_still_loading">Rule is still loading</string>
     <string name="custom_rule_validation_error">Rule is invalid: %1$s</string>
     <string name="custom_rule_move_up">Move rule up</string>
     <string name="custom_rule_move_down">Move rule down</string>
@@ -633,8 +639,42 @@ Changes apply when you tap Save.</string>
     <string name="discard">Discard</string>
     <string name="done">Done</string>
     <string name="error_rule_file_too_large">The selected rule file is too large</string>
+    <string name="error_rule_vector_too_long">A test vector URL exceeds the maximum supported length</string>
+    <string name="error_rule_row_too_large">A single rule exceeds the maximum storage size</string>
+    <string name="error_rule_too_many_recovery_files">Too many backup files selected</string>
+    <string name="error_rule_backup_open_failed">Could not open the selected file</string>
+    <string name="error_rule_backup_write_failed">Could not write the backup file</string>
     <string name="error_rule_import">Could not import rules: %1$s</string>
+    <string name="error_rule_import_preview_failed">Could not preview rule import</string>
     <string name="error_rule_export">Could not export rules: %1$s</string>
+    <string name="custom_rules_export_changed">Rules changed before saving. Export again to save the latest rules.</string>
+    <string name="error_rule_action">Could not complete action: %1$s</string>
+    <string name="error_rule_unexpected">Unexpected error</string>
+    <string name="custom_rule_trace_status_disabled">Disabled</string>
+    <string name="custom_rule_trace_status_context_miss">Skipped (context)</string>
+    <string name="custom_rule_trace_status_scope_miss">Skipped (scope)</string>
+    <string name="custom_rule_trace_status_excluded">Excluded</string>
+    <string name="custom_rule_trace_status_no_op">No change</string>
+    <string name="custom_rule_trace_status_applied">Applied</string>
+    <string name="custom_rule_trace_status_invalid_output">Invalid output</string>
+    <string name="custom_rule_trace_status_invalid_rule">Invalid rule</string>
+    <string name="custom_rule_trace_status_cycle">Redirect cycle</string>
+    <string name="custom_rule_trace_status_hop_limit">Redirect limit reached</string>
+    <string name="custom_rule_trace_line">%1$s: %2$s — %3$s</string>
+    <string name="configuration_status_custom_rules_over_limit">Custom rules paused (%1$d/%2$d rules exceed limit)</string>
+    <string name="custom_rules_status_over_limit">Paused — %1$d/%2$d rules exceed limit</string>
+    <string name="custom_rules_over_limit_notice">Custom rules are paused because you have %1$d rules (maximum %2$d). Built-in link cleaning still works. Export or delete rules until %2$d or fewer remain to resume custom rules.</string>
+    <string name="custom_rules_recovery_restore">Restore backup</string>
+    <string name="custom_rules_export_large_title">Large rule library export</string>
+    <string name="custom_rules_export_large_message">This export exceeds the standard 1 MiB or 200-rule import limit. Save it as bounded backup parts (each up to 1 MiB) or a single compact recovery file. Restore either format via Import → Restore backup.</string>
+    <string name="custom_rules_export_split_parts">Save backup parts</string>
+    <string name="custom_rules_export_single_recovery">Save single file</string>
+    <string name="custom_rules_exported_parts">Exported %1$d backup files</string>
+    <string name="custom_rules_recovery_confirm_title">Restore exported rule backup?</string>
+    <string name="custom_rules_recovery_confirm_message">This replaces your current rules with %1$d rules from the exported file. A rollback snapshot of your current rules will be saved first.</string>
+    <string name="custom_rules_recovery_confirm_over_limit_message">This replaces your current rules with %1$d rules (over the %2$d active limit). Custom rules will remain paused until you trim to %2$d or fewer. A rollback snapshot of your current rules will be saved first.</string>
+    <string name="custom_rules_recovery_restored">Restored %1$d rules from backup</string>
+    <string name="custom_rules_recovery_restored_paused">Restored %1$d rules (custom rules paused over limit)</string>
 
     <!-- Local backup & restore -->
     <string name="data_and_backup">Data &amp; backup</string>
@@ -729,6 +769,7 @@ Changes apply when you tap Save.</string>
     <string name="pipeline_status_cycle">Processing found a redirect cycle. Review custom rules before retrying.</string>
     <string name="pipeline_status_hop_limit">Processing reached the redirect limit. Review the link and custom rules before retrying.</string>
     <string name="pipeline_status_stale_configuration">Settings changed during processing. Retry to use the current settings.</string>
+    <string name="pipeline_status_cleaner_error">Built-in cleaning did not complete safely. Review the link before sharing.</string>
 
     <!-- Help links always open in an external browser. -->
     <string name="help">Help</string>

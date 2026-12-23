@@ -47,80 +47,72 @@ class ShareActivityNoDuplicatesTest {
     fun testShareActivityLaunches_AndProcessesUrl() {
         // Given a Twitter/X URL with tracking parameters
         val testUrl = "https://x.com/test/status/123456789?t=trackingparam&s=09"
-        
+
         // When sharing the URL to ShareActivity
-        val scenario = launchShareActivity(testUrl)
-        
-        awaitAssertion {
-            onView(withId(R.id.switchPlatform))
-                .check(matches(isDisplayed()))
+        launchShareActivity(testUrl).use {
+            awaitAssertion {
+                onView(withId(R.id.switchPlatform))
+                    .check(matches(isDisplayed()))
+            }
+            awaitProcessedUrl()
         }
-        awaitProcessedUrl()
-        
-        scenario.close()
     }
-    
+
     @Test
     fun testToggleChanges_DoNotCauseErrors() {
         // Given a Twitter/X URL with tracking
         val testUrl = "https://x.com/test/status/999888777?t=track123"
-        
+
         // When sharing the URL to ShareActivity
-        val scenario = launchShareActivity(testUrl)
-        
-        awaitAssertion {
-            onView(withId(R.id.switchPlatform))
-                .check(matches(isDisplayed()))
+        launchShareActivity(testUrl).use {
+            awaitAssertion {
+                onView(withId(R.id.switchPlatform))
+                    .check(matches(isDisplayed()))
+            }
+
+            // Toggle the switch multiple times to verify no crashes or errors
+            for (i in 1..3) {
+                onView(withId(R.id.switchPlatform))
+                    .check(matches(isDisplayed()))
+                    .perform(click())
+            }
+
+            awaitProcessedUrl()
         }
-        
-        // Toggle the switch multiple times to verify no crashes or errors
-        for (i in 1..3) {
-            onView(withId(R.id.switchPlatform))
-                .check(matches(isDisplayed()))
-                .perform(click())
-        }
-        
-        awaitProcessedUrl()
-        
-        scenario.close()
     }
-    
+
     @Test
     fun testInstagramUrl_ProcessedWithoutDuplicates() {
         // Given an Instagram URL with tracking
         val testUrl = "https://www.instagram.com/p/test123/?igsh=trackingparam123"
-        
+
         // When sharing the URL to ShareActivity
-        val scenario = launchShareActivity(testUrl)
-        
-        awaitAssertion {
+        launchShareActivity(testUrl).use {
+            awaitAssertion {
+                onView(withId(R.id.switchPlatform))
+                    .check(matches(isDisplayed()))
+            }
+
             onView(withId(R.id.switchPlatform))
-                .check(matches(isDisplayed()))
+                .perform(click())
+
+            awaitProcessedUrl()
         }
-        
-        onView(withId(R.id.switchPlatform))
-            .perform(click())
-        
-        awaitProcessedUrl()
-        
-        scenario.close()
     }
-    
+
     @Test
     fun testFacebookUrl_ProcessedWithoutDuplicates() {
         // Given a Facebook URL with tracking
         val testUrl = "https://www.facebook.com/share/p/test123/?mibextid=tracking456"
-        
+
         // When sharing the URL to ShareActivity
-        val scenario = launchShareActivity(testUrl)
-        
-        awaitAssertion {
-            onView(withId(R.id.switchPlatform))
-                .check(matches(isDisplayed()))
+        launchShareActivity(testUrl).use {
+            awaitAssertion {
+                onView(withId(R.id.switchPlatform))
+                    .check(matches(isDisplayed()))
+            }
+            awaitProcessedUrl()
         }
-        awaitProcessedUrl()
-        
-        scenario.close()
     }
     
     private fun launchShareActivity(urlToShare: String): ActivityScenario<ShareActivity> {

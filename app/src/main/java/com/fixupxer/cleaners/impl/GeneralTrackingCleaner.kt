@@ -22,7 +22,6 @@ package com.fixupxer.cleaners.impl
 
 import com.fixupxer.cleaners.CleanerCategory
 import com.fixupxer.cleaners.UrlCleaner
-import com.fixupxer.cleaners.utils.CleanerUtils
 import javax.inject.Inject
 import java.util.Locale
 
@@ -69,7 +68,7 @@ class GeneralTrackingCleaner @Inject constructor() : UrlCleaner {
     }
     
     override fun clean(url: String): String {
-        try {
+        return try {
             val queryIndex = url.indexOf('?')
             val fragmentIndex = url.indexOf('#')
             val removeEchoboxFragment = fragmentIndex >= 0 &&
@@ -78,39 +77,47 @@ class GeneralTrackingCleaner @Inject constructor() : UrlCleaner {
                 return if (removeEchoboxFragment) url.substring(0, fragmentIndex) else url
             }
 
-            // Use CleanerUtils to split URL and handle edge cases
-            val (base, query, rawFragment) = CleanerUtils.splitUrl(url)
+            val base = url.substring(0, queryIndex)
+            val queryEnd = if (fragmentIndex >= 0) fragmentIndex else url.length
+            val query = url.substring(queryIndex + 1, queryEnd)
+            val rawFragment = if (fragmentIndex >= 0) url.substring(fragmentIndex) else ""
             val fragment = if (removeEchoboxFragment) "" else rawFragment
-            
-            // Preserve existing behavior for an explicit empty query.
+
+            // Preserve an explicit empty query byte-for-byte unless removing #Echobox=.
             if (query.isEmpty()) {
-                return CleanerUtils.rebuildUrl(base, emptyList(), fragment)
+                return if (removeEchoboxFragment) "$base?" else url
             }
-            
-            // Process parameters
-            val kept = query.split('&').mapNotNull { pair ->
+
+            var removedAny = false
+            val kept = mutableListOf<String>()
+            for (pair in query.split('&')) {
+                if (pair.isEmpty()) {
+                    kept += pair
+                    continue
+                }
                 val eqIdx = pair.indexOf('=')
                 val key = if (eqIdx == -1) pair else pair.substring(0, eqIdx)
                 val lowercaseKey = key.lowercase(Locale.ROOT)
-                
-                // Check if should remove
-                val shouldRemove = 
-                    // Check exact matches
+                val shouldRemove =
                     COMMON_TRACKING_PARAMS.contains(lowercaseKey) ||
-                    // Check prefix matches
                     TRACKING_PREFIXES.any { prefix -> lowercaseKey.startsWith(prefix) }
-                
-                if (!shouldRemove) {
-                    pair
+                if (shouldRemove) {
+                    removedAny = true
                 } else {
-                    null
+                    kept += pair
                 }
-            }.filter { it.isNotEmpty() }
-            
-            return CleanerUtils.rebuildUrl(base, kept, fragment)
-        } catch (e: Exception) {
-            // On error, return original URL
-            return url
+            }
+
+            if (!removedAny && !removeEchoboxFragment) return url
+
+            val nonEmptyKept = kept.filter { it.isNotEmpty() }
+            if (nonEmptyKept.isEmpty()) {
+                base + fragment
+            } else {
+                "$base?${nonEmptyKept.joinToString("&")}$fragment"
+            }
+        } catch (_: Exception) {
+            url
         }
     }
 }

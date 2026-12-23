@@ -54,5 +54,33 @@
     "expected": "https://example.com/page?q=one",
     "cleanTracking": true,
     "convertDomains": false
+  },
+  {
+    "id": "trailing-question-mark-in-query-preserved",
+    "input": "https://example.com/search?q=why?&utm_source=test",
+    "expected": "https://example.com/search?q=why?",
+    "cleanTracking": true,
+    "convertDomains": false
+  },
+  {
+    "id": "trailing-ampersand-in-fragment-preserved",
+    "input": "https://example.com/page?utm_source=test#section&",
+    "expected": "https://example.com/page#section&",
+    "cleanTracking": true,
+    "convertDomains": false
+  },
+  {
+    "id": "nested-protocol-in-query-preserved",
+    "input": "https://example.com/redirect?next=https://example.com/a&utm_source=test",
+    "expected": "https://example.com/redirect?next=https://example.com/a",
+    "cleanTracking": true,
+    "convertDomains": false
+  },
+  {
+    "id": "empty-fragment-rfc3986-preserved",
+    "input": "https://example.com/page?q=c&utm_source=test#",
+    "expected": "https://example.com/page?q=c#",
+    "cleanTracking": true,
+    "convertDomains": false
   }
 ]

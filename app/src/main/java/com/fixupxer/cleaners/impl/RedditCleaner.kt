@@ -121,6 +121,8 @@ object RedditCleaner : UrlCleaner {
     private val permalinkHosts = setOf("", "www.", "old.", "new.", "sh.").mapTo(mutableSetOf()) {
         it + Constants.REDDIT_DOMAIN
     }
+    private val outboundHost = setOf("out.reddit.com")
+    private val outboundPathPattern = Regex("^/(?:t[135]_[A-Za-z0-9]+/?)?$")
 
     // Reddit's comments endpoint supports focused comments and thread display controls.
     // The web client also uses tl for translation and devvitshare for in-post deep links.
@@ -145,9 +147,9 @@ object RedditCleaner : UrlCleaner {
         // Reddit app wraps every external link in it. Its token/url params are
         // NOT tracking — stripping them hands the browser a redirect without a
         // destination, which Reddit rejects with /invalid_token. Extract the
-        // destination instead (CleanerService.deepClean then cleans it with the
-        // destination's own cleaner, same contract as GoogleSearchCleaner).
-        if (UrlNormalizer.urlMatchesDomain(url, "out.reddit.com") && hasRawQuery(url)) {
+        // destination strictly (valid wrapper authority/path, single-pass percent-decode
+        // preserving '+', unambiguous target, no userinfo/invalid port).
+        if (UrlNormalizer.urlMatchesDomain(url, "out.reddit.com")) {
             extractOutboundUrl(url)?.let { return it }
             // No extractable destination — leave the wrapper untouched so the
             // redirect (with its token) still works server-side.
@@ -213,23 +215,18 @@ object RedditCleaner : UrlCleaner {
             !uri.rawPath.contains("%2f", ignoreCase = true) && permalinkPath.matches(uri.path)
     }
 
-    private fun extractOutboundUrl(url: String): String? {
-        Regex("[?&]url=([^&]+)").find(url)?.let { match ->
-            try {
-                val decoded = URLDecoder.decode(match.groupValues[1], "UTF-8")
-                if (decoded.startsWith("http://") || decoded.startsWith("https://")) {
-                    return decoded
-                }
-            } catch (_: Exception) {
-                // Fall through — caller keeps the wrapper untouched
-            }
-        }
-        return null
-    }
+    override fun shouldPreserveUnchanged(url: String): Boolean =
+        UrlNormalizer.urlMatchesDomain(url, "out.reddit.com") &&
+            extractOutboundUrl(url) == null
 
-    private fun hasRawQuery(url: String): Boolean {
-        val queryIndex = url.indexOf('?')
-        val fragmentIndex = url.indexOf('#')
-        return queryIndex >= 0 && (fragmentIndex < 0 || queryIndex < fragmentIndex)
+    override fun isRedirectExtraction(originalUrl: String, cleanedUrl: String): Boolean =
+        UrlNormalizer.urlMatchesDomain(originalUrl, "out.reddit.com") &&
+            originalUrl != cleanedUrl
+
+    private fun extractOutboundUrl(url: String): String? {
+        if (!StrictRedirectExtractor.isValidWrapperAuthority(url, outboundHost)) return null
+        val path = StrictRedirectExtractor.rawPath(url)
+        if (path.isNotEmpty() && !outboundPathPattern.matches(path)) return null
+        return StrictRedirectExtractor.extractUnambiguousTarget(url, setOf("url"))
     }
 }

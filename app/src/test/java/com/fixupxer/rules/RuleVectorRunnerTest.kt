@@ -95,6 +95,27 @@ class RuleVectorRunnerTest {
         assertTrue(result.allPassed)
     }
 
+    @Test
+    fun `vector fails when action produces INVALID_OUTPUT even if fallback URL equals expected`() {
+        val input = "https://example.com/path"
+        val failingRule = CustomUrlRule(
+            name = "Invalid Output Rule",
+            action = RuleAction.RegexReplace(
+                pattern = "^https://",
+                replacement = "javascript://",
+            ),
+            // Engine falls back to input on INVALID_OUTPUT; vector must still FAIL!
+            testVectors = listOf(RuleTestVector(input = input, expected = input))
+        )
+
+        val result = runner.run(failingRule)
+
+        assertFalse(result.allPassed)
+        assertEquals(1, result.failingCount)
+        assertFalse(result.results.single().passed)
+        assertEquals(input, result.results.single().output)
+    }
+
     private fun rule(
         vector: RuleTestVector,
         contexts: Set<ProcessingProfile> = ProcessingProfile.entries.toSet()

@@ -141,6 +141,7 @@
             android:theme="@style/Theme.FixupXer"
             android:label="@string/custom_rule_editor_title"
             android:parentActivityName=".ui.CustomRulesActivity"
+            android:windowSoftInputMode="adjustResize"
             android:exported="false" />
         
         <!-- Browser mode alias - disabled by default -->

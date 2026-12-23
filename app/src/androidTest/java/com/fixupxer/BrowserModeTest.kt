@@ -165,60 +165,56 @@ class BrowserModeTest {
     
     @Test
     fun testActionModeSelection() {
-        val scenario = ActivityScenario.launch(BrowserSettingsActivity::class.java)
-        
-        // Select "Follow priority list" option
-        onView(withId(R.id.radioFollowPriority))
-            .perform(nestedScrollTo(), click())
-        
-        // Verify action priority section becomes visible
-        onView(withId(R.id.actionPrioritySection))
-            .check(matches(withEffectiveVisibility(Visibility.VISIBLE)))
-        
-        // Verify preference is updated
-        Thread.sleep(500) // Allow time for preference update
-        assertEquals(PreferencesManager.ACTION_MODE_PRIORITY, preferencesManager.getActionMode())
-        
-        // Select "Ask every time" option
-        onView(withId(R.id.radioAskEveryTime))
-            .perform(nestedScrollTo(), click())
-        
-        // Verify action priority section is hidden
-        onView(withId(R.id.actionPrioritySection))
-            .check(matches(withEffectiveVisibility(Visibility.GONE)))
-        
-        // Verify preference is updated
-        Thread.sleep(500) // Allow time for preference update
-        assertEquals(PreferencesManager.ACTION_MODE_ASK, preferencesManager.getActionMode())
-        
-        scenario.close()
+        ActivityScenario.launch(BrowserSettingsActivity::class.java).use {
+            // Select "Follow priority list" option
+            onView(withId(R.id.radioFollowPriority))
+                .perform(nestedScrollTo(), click())
+
+            // Verify action priority section becomes visible
+            onView(withId(R.id.actionPrioritySection))
+                .check(matches(withEffectiveVisibility(Visibility.VISIBLE)))
+
+            // Verify preference is updated
+            Thread.sleep(500) // Allow time for preference update
+            assertEquals(PreferencesManager.ACTION_MODE_PRIORITY, preferencesManager.getActionMode())
+
+            // Select "Ask every time" option
+            onView(withId(R.id.radioAskEveryTime))
+                .perform(nestedScrollTo(), click())
+
+            // Verify action priority section is hidden
+            onView(withId(R.id.actionPrioritySection))
+                .check(matches(withEffectiveVisibility(Visibility.GONE)))
+
+            // Verify preference is updated
+            Thread.sleep(500) // Allow time for preference update
+            assertEquals(PreferencesManager.ACTION_MODE_ASK, preferencesManager.getActionMode())
+        }
     }
-    
+
     @Test
     fun testMenuItemsOrder() {
         // Launch main activity
-        val scenario = ActivityScenario.launch(MainActivity::class.java)
-        
-        // Wait for activity to be ready
-        Thread.sleep(500)
-        
-        // Open overflow menu
-        try {
-            onView(withContentDescription("More options"))
-                .perform(click())
-            
-            // Verify Settings is shown
-            onView(withText(R.string.settings_title))
-                .check(matches(isDisplayed()))
-            
-            // Close menu by pressing back
-            device.pressBack()
-        } catch (e: Exception) {
-            // Menu might not be visible in some configurations
-            // This is not a critical test failure
+        ActivityScenario.launch(MainActivity::class.java).use {
+            // Wait for activity to be ready
+            Thread.sleep(500)
+
+            // Open overflow menu
+            try {
+                onView(withContentDescription("More options"))
+                    .perform(click())
+
+                // Verify Settings is shown
+                onView(withText(R.string.settings_title))
+                    .check(matches(isDisplayed()))
+
+                // Close menu by pressing back
+                device.pressBack()
+            } catch (e: Exception) {
+                // Menu might not be visible in some configurations
+                // This is not a critical test failure
+            }
         }
-        
-        scenario.close()
     }
     
     @Test

@@ -75,4 +75,92 @@ class AmazonCleanerTest {
         val cleanedDe = AmazonCleaner.clean(deUrl)
         assertEquals("https://www.amazon.de/dp/B08N5WRWNW", cleanedDe)
     }
-} 
+
+    @Test
+    fun `preserves regional mobile m_amazon domains and narrows ASIN extraction to explicit product paths`() {
+        assertEquals(
+            "https://m.amazon.de/dp/B08N5WRWNW",
+            AmazonCleaner.clean("https://m.amazon.de/dp/B08N5WRWNW?tag=affiliate-20"),
+        )
+        assertEquals(
+            "https://m.amazon.co.jp/dp/B08N5WRWNW",
+            AmazonCleaner.clean("https://m.amazon.co.jp/gp/product/B08N5WRWNW/ref=abc?tag=x"),
+        )
+        assertEquals(
+            "https://www.amazon.com/dp/B08N5WRWNW",
+            AmazonCleaner.clean("https://www.amazon.com/exec/obidos/ASIN/B08N5WRWNW?tag=x"),
+        )
+        assertEquals(
+            "https://www.amazon.com/dp/B08N5WRWNW",
+            AmazonCleaner.clean("https://www.amazon.com/Some-Product-Slug/dp/B08N5WRWNW/ref=sr_1_1?tag=x"),
+        )
+        assertEquals(
+            "https://m.amazon.de/dp/B08N5WRWNW",
+            AmazonCleaner.clean("https://m.amazon.de/gp/aw/d/B08N5WRWNW?psc=1&tag=x"),
+        )
+
+        // Shorteners, wishlists, stores (including embedded /dp/), query strings, and overlong ASIN tokens must NOT be rewritten to /dp/
+        assertEquals(
+            "https://amzn.to/ABCDEF1234",
+            AmazonCleaner.clean("https://amzn.to/ABCDEF1234?tag=x"),
+        )
+        assertEquals(
+            "https://www.amazon.com/wishlist/ABCDEF1234?keep=1",
+            AmazonCleaner.clean("https://www.amazon.com/wishlist/ABCDEF1234?tag=x&keep=1"),
+        )
+        assertEquals(
+            "https://www.amazon.com/wishlist/dp/B08N5WRWNW?keep=1",
+            AmazonCleaner.clean("https://www.amazon.com/wishlist/dp/B08N5WRWNW?tag=x&keep=1"),
+        )
+        assertEquals(
+            "https://www.amazon.com/stores/ABCDEF1234?keep=1#section",
+            AmazonCleaner.clean("https://www.amazon.com/stores/ABCDEF1234?tag=x&keep=1#section"),
+        )
+        assertEquals(
+            "https://www.amazon.com/stores/example/dp/B08N5WRWNW?keep=1",
+            AmazonCleaner.clean("https://www.amazon.com/stores/example/dp/B08N5WRWNW?tag=x&keep=1"),
+        )
+        assertEquals(
+            "https://www.amazon.com/s?k=https://amazon.com/dp/B08N5WRWNW",
+            AmazonCleaner.clean("https://www.amazon.com/s?k=https://amazon.com/dp/B08N5WRWNW&tag=x"),
+        )
+        assertEquals(
+            "https://www.amazon.com/dp/B08N5WRWNWextra?keep=1",
+            AmazonCleaner.clean("https://www.amazon.com/dp/B08N5WRWNWextra?tag=x&keep=1"),
+        )
+    }
+
+    @Test
+    fun `canonicalizes locale-prefixed Amazon product paths while keeping non-product locale paths intact`() {
+        assertEquals(
+            "https://www.amazon.de/dp/B08N5WRWNW",
+            AmazonCleaner.clean("https://www.amazon.de/-/en/dp/B08N5WRWNW?tag=x"),
+        )
+        assertEquals(
+            "https://www.amazon.de/dp/B08N5WRWNW",
+            AmazonCleaner.clean("https://www.amazon.de/-/en/Some-Product/dp/B08N5WRWNW/ref=sr_1_1?dib=abc&dib_tag=se&keywords=x&qid=1"),
+        )
+        assertEquals(
+            "https://www.amazon.de/dp/B08N5WRWNW",
+            AmazonCleaner.clean("https://www.amazon.de/-/en/gp/product/B08N5WRWNW?tag=x"),
+        )
+        assertEquals(
+            "https://m.amazon.de/dp/B08N5WRWNW",
+            AmazonCleaner.clean("https://m.amazon.de/-/de_DE/gp/aw/d/B08N5WRWNW?psc=1&tag=x"),
+        )
+        assertEquals(
+            "https://www.amazon.de/dp/B08N5WRWNW",
+            AmazonCleaner.clean("https://www.amazon.de/-/en-GB/exec/obidos/ASIN/B08N5WRWNW?tag=x"),
+        )
+
+        // Non-product paths with locale prefix must NOT be canonicalized to /dp/
+        assertEquals(
+            "https://www.amazon.de/-/en/stores/example/dp/B08N5WRWNW?keep=1",
+            AmazonCleaner.clean("https://www.amazon.de/-/en/stores/example/dp/B08N5WRWNW?tag=x&keep=1"),
+        )
+        assertEquals(
+            "https://www.amazon.de/-/en/wishlist/dp/B08N5WRWNW?keep=1",
+            AmazonCleaner.clean("https://www.amazon.de/-/en/wishlist/dp/B08N5WRWNW?tag=x&keep=1"),
+        )
+    }
+}

@@ -49,6 +49,18 @@ class RuleCompiler @Inject constructor() {
 
     fun compileAll(rules: List<CustomUrlRule>): List<CompiledRule> {
         require(rules.size <= Constants.MAX_CUSTOM_RULES) { "Too many custom rules" }
+        return compileUnbounded(rules)
+    }
+
+    /**
+     * Validates structural integrity and per-rule compilation for internal recovery/rollback
+     * without rejecting pre-existing over-limit (>200) rule sets.
+     */
+    fun validateForRecovery(rules: List<CustomUrlRule>) {
+        compileUnbounded(rules)
+    }
+
+    private fun compileUnbounded(rules: List<CustomUrlRule>): List<CompiledRule> {
         require(rules.map { it.id }.distinct().size == rules.size) { "Duplicate rule ID" }
         // Reuse validated patterns only within this bounded compilation operation.
         // Matchers remain per-use; no cache survives a rule edit or compilation call.
@@ -157,32 +169,7 @@ class RuleCompiler @Inject constructor() {
         require(replacement.length <= Constants.MAX_RULE_REPLACEMENT_LENGTH) {
             "Replacement is too long"
         }
-        var index = 0
-        while (index < replacement.length) {
-            when (replacement[index]) {
-                '\\' -> index += 2
-                '$' -> {
-                    require(index + 1 < replacement.length) { "Dangling \$ in replacement" }
-                    if (replacement[index + 1] == '{') {
-                        val close = replacement.indexOf('}', index + 2)
-                        require(close > index + 2) { "Invalid named group reference" }
-                        val name = replacement.substring(index + 2, close)
-                        require(name in pattern.namedGroups()) { "Unknown capture group: $name" }
-                        index = close + 1
-                    } else {
-                        var end = index + 1
-                        while (end < replacement.length && replacement[end].isDigit()) end++
-                        require(end > index + 1) { "Invalid group reference" }
-                        val group = replacement.substring(index + 1, end).toInt()
-                        require(group == 0 || group <= pattern.groupCount()) {
-                            "Unknown capture group: $group"
-                        }
-                        index = end
-                    }
-                }
-                else -> index++
-            }
-        }
+        Re2jReplacementParser.parse(replacement, pattern)
     }
 
     private fun normalizeHost(value: String): String {
@@ -207,5 +194,97 @@ class RuleInputValidator @Inject constructor(
 ) {
     fun validate(rule: CustomUrlRule): Result<CompiledRule> = runCatching {
         compiler.compile(rule.copy(name = rule.name.trim()))
+    }
+}
+
+internal sealed interface Re2jReplacementToken {
+    data class Literal(val text: String) : Re2jReplacementToken
+    data class NumberedGroup(val index: Int) : Re2jReplacementToken
+    data class NamedGroup(val index: Int) : Re2jReplacementToken
+}
+
+/**
+ * Shared RE2J 1.8 replacement parser matching `com.google.re2j.Matcher.appendReplacementInternal`:
+ * - `\` before another char escapes that char; trailing `\` or `$` is literal.
+ * - `$<digits>` greedily takes the longest numeric prefix `<= pattern.groupCount()`
+ *   (e.g. `$10` with 1 capture group resolves to group `1` followed by literal `'0'`).
+ * - `${name}` scans up to `}` or space and validates `name` against `pattern.namedGroups()`.
+ * - `$` followed by any other char is emitted as literal `$` and scanning continues at the next char.
+ */
+internal object Re2jReplacementParser {
+    fun parse(replacement: String, pattern: Pattern): List<Re2jReplacementToken> {
+        val groupCount = pattern.groupCount()
+        val namedGroups = pattern.namedGroups()
+        val tokens = mutableListOf<Re2jReplacementToken>()
+        val literalBuffer = StringBuilder()
+        val length = replacement.length
+
+        fun flushLiteral() {
+            if (literalBuffer.isNotEmpty()) {
+                tokens += Re2jReplacementToken.Literal(literalBuffer.toString())
+                literalBuffer.setLength(0)
+            }
+        }
+
+        var index = 0
+        while (index < length) {
+            if (index == length - 1) {
+                literalBuffer.append(replacement[index])
+                index++
+                continue
+            }
+            when (val ch = replacement[index]) {
+                '\\' -> {
+                    literalBuffer.append(replacement[index + 1])
+                    index += 2
+                }
+                '$' -> {
+                    val next = replacement[index + 1]
+                    when {
+                        next in '0'..'9' -> {
+                            var group = next - '0'
+                            var cursor = index + 2
+                            while (cursor < length && replacement[cursor] in '0'..'9') {
+                                val candidate = group.toLong() * 10L + (replacement[cursor] - '0')
+                                if (candidate > groupCount.toLong()) break
+                                group = candidate.toInt()
+                                cursor++
+                            }
+                            require(group <= groupCount) {
+                                "Unknown capture group: $group"
+                            }
+                            flushLiteral()
+                            tokens += Re2jReplacementToken.NumberedGroup(group)
+                            index = cursor
+                        }
+                        next == '{' -> {
+                            var cursor = index + 2
+                            while (cursor < length && replacement[cursor] != '}' && replacement[cursor] != ' ') {
+                                cursor++
+                            }
+                            require(cursor < length && replacement[cursor] == '}') {
+                                "Invalid named group reference"
+                            }
+                            val name = replacement.substring(index + 2, cursor)
+                            val groupIndex = namedGroups[name]
+                                ?: throw IllegalArgumentException("Unknown capture group: $name")
+                            flushLiteral()
+                            tokens += Re2jReplacementToken.NamedGroup(groupIndex)
+                            index = cursor + 1
+                        }
+                        else -> {
+                            literalBuffer.append('$')
+                            index++
+                        }
+                    }
+                }
+                else -> {
+                    literalBuffer.append(ch)
+                    index++
+                }
+            }
+        }
+        flushLiteral()
+        return tokens
     }
 }

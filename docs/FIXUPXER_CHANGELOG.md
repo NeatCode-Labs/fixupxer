@@ -1,10 +1,10 @@
 # FixupXer App - Development Summary
 
-## Version Progression: v2.11.4 → v1.2.1 (Latest to Oldest)
+## Version Progression: v2.11.5 → v1.2.1 (Latest to Oldest)
 
-**Versions Documented:** 60 (v2.11.4 through v1.2.1)
-**Current Version:** v2.11.4 (versionCode: 66)
-**Development Period:** v1.2.1 (Initial) → v2.11.4
+**Versions Documented:** 61 (v2.11.5 through v1.2.1)
+**Current Version:** v2.11.5 (versionCode: 67)
+**Development Period:** v1.2.1 (Initial) → v2.11.5
 
 ---
 
@@ -40,6 +40,15 @@ This document summarizes modifications since v1.2.1, through v2.11.4: selective 
 ---
 
 ## 📋 Version History
+
+### v2.11.5 — Pipeline, security and reliability hardening (December 23, 2026)
+
+- Preserve `https://` in paths/queries (including end-to-end Wayback Machine links) and improve prose/fragment/hashbang URL extraction.
+- Enforce Private Link Guard sensitivity across every custom-rule phase and cleaner pass, defer cleaner-cache writes until clean completion, evaluate platform toggles post-redirect, and eliminate release Logcat output.
+- Harden Google Search and `out.reddit.com` redirect unwrapping, narrow Amazon ASIN paths while preserving `m.amazon.*`, and unify strict authority/IPv6 parsing.
+- Add multi-part recovery export/import and chunked Room reads for large rule libraries, lossless `RuleEditorActivity` lifecycle draft persistence, bounded RE2J expansion, off-main-thread SAF/Share stream I/O, and single-owner WindowInsets across API 21–36.
+- Make `ProxyRoster` and `CleanerRegistry` snapshots atomically immutable, delegate `PreferencesManager` internals, remove unused `androidx.preference`, upgrade Material Components to 1.13.0 stable, and disable Jetifier.
+- Verification and distribution status: BUILD_REPORT.md and TESTING_REPORT.md.
 
 ### v2.11.4 — Cleaner vxTwitter and FxTwitter post links (December 5, 2026)
 
@@ -958,6 +967,7 @@ ksp = { id = "com.google.devtools.ksp", version = "1.9.23-1.0.19" }
 | v2.11.2 | 64 | Clipboard sensitivity follows Link Guard findings in the final copied URL | Release status in BUILD_REPORT.md |
 | v2.11.3 | 65 | Clean first-party Reddit permalinks while keeping thread controls | Release status in BUILD_REPORT.md |
 | v2.11.4 | 66 | Clean vxTwitter and FxTwitter post links while keeping supported options and fragments | See BUILD_REPORT.md |
+| v2.11.5 | 67 | Pipeline, security, Link Guard, redirect/Amazon, Custom Rules, UI insets, and build/dependency hardening | See BUILD_REPORT.md |
 
 ### Build Artifacts (v2.6.7):
 - **Google Play AAB:** `FixupXer-v2.6.7-release.aab` — signed root bundle; signature, manifest and bundletool validation passed. Play submission status is recorded in BUILD_REPORT.md.

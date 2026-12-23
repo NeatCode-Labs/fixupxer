@@ -19,6 +19,7 @@
 
 package com.fixupxer
 
+import android.content.Context
 import androidx.test.core.app.ActivityScenario
 import androidx.test.espresso.Espresso.onView
 import androidx.test.espresso.action.ViewActions.*
@@ -40,48 +41,48 @@ import org.junit.runner.RunWith
 class SmokeTest {
     @Test
     fun testAppLaunchesSuccessfully() {
-        ActivityScenario.launch(MainActivity::class.java)
-
-        awaitAssertion {
-            onView(withId(R.id.editTextUrl))
-                .check(matches(isDisplayed()))
-            onView(withId(R.id.buttonProcess))
-                .check(matches(isDisplayed()))
+        ActivityScenario.launch(MainActivity::class.java).use {
+            awaitAssertion {
+                onView(withId(R.id.editTextUrl))
+                    .check(matches(isDisplayed()))
+                onView(withId(R.id.buttonProcess))
+                    .check(matches(isDisplayed()))
+            }
         }
     }
 
     @Test
     fun testCoreUrlProcessing() {
-        ActivityScenario.launch(MainActivity::class.java)
+        ActivityScenario.launch(MainActivity::class.java).use {
+            awaitAssertion {
+                onView(withId(R.id.editTextUrl)).check(matches(isDisplayed()))
+            }
 
-        awaitAssertion {
-            onView(withId(R.id.editTextUrl)).check(matches(isDisplayed()))
-        }
+            onView(withId(R.id.editTextUrl))
+                .perform(replaceText("https://www.instagram.com/p/test123/?utm_source=ig_web&utm_medium=share"))
 
-        onView(withId(R.id.editTextUrl))
-            .perform(replaceText("https://www.instagram.com/p/test123/?utm_source=ig_web&utm_medium=share"))
+            onView(withId(R.id.buttonProcess))
+                .perform(click())
 
-        onView(withId(R.id.buttonProcess))
-            .perform(click())
-
-        awaitAssertion {
-            onView(withId(R.id.textViewProcessedUrl))
-                .check(matches(isDisplayed()))
-                .check(matches(not(withText(""))))
+            awaitAssertion {
+                onView(withId(R.id.textViewProcessedUrl))
+                    .check(matches(isDisplayed()))
+                    .check(matches(not(withText(""))))
+            }
         }
     }
 
     @Test
     fun testAllPlatformConversions() {
-        ActivityScenario.launch(MainActivity::class.java)
+        ActivityScenario.launch(MainActivity::class.java).use {
+            awaitAssertion {
+                onView(withId(R.id.editTextUrl)).check(matches(isDisplayed()))
+            }
 
-        awaitAssertion {
-            onView(withId(R.id.editTextUrl)).check(matches(isDisplayed()))
+            testUrlConversion("https://instagram.com/p/test/?utm_source=test", "/p/test/")
+            testUrlConversion("https://x.com/user/status/123?s=20", "/user/status/123")
+            testUrlConversion("https://m.facebook.com/story.php?id=123&_rdr", "story.php")
         }
-
-        testUrlConversion("https://instagram.com/p/test/?utm_source=test", "/p/test/")
-        testUrlConversion("https://x.com/user/status/123?s=20", "/user/status/123")
-        testUrlConversion("https://m.facebook.com/story.php?id=123&_rdr", "story.php")
     }
 
     /**
@@ -103,80 +104,89 @@ class SmokeTest {
 
     @Test
     fun testCopyShareButtons() {
-        ActivityScenario.launch(MainActivity::class.java)
+        ActivityScenario.launch(MainActivity::class.java).use {
+            awaitAssertion {
+                onView(withId(R.id.editTextUrl)).check(matches(isDisplayed()))
+            }
 
-        awaitAssertion {
-            onView(withId(R.id.editTextUrl)).check(matches(isDisplayed()))
-        }
+            onView(withId(R.id.editTextUrl))
+                .perform(replaceText("https://x.com/test"))
 
-        onView(withId(R.id.editTextUrl))
-            .perform(replaceText("https://x.com/test"))
+            onView(withId(R.id.buttonProcess))
+                .perform(click())
 
-        onView(withId(R.id.buttonProcess))
-            .perform(click())
+            awaitAssertion {
+                onView(withId(R.id.buttonCopy))
+                    .check(matches(isEnabled()))
+            }
 
-        awaitAssertion {
             onView(withId(R.id.buttonCopy))
+                .perform(click())
+
+            onView(withId(R.id.buttonShare))
                 .check(matches(isEnabled()))
         }
-
-        onView(withId(R.id.buttonCopy))
-            .perform(click())
-
-        onView(withId(R.id.buttonShare))
-            .check(matches(isEnabled()))
     }
 
     @Test
     fun testHistoryFeature() {
         val context = InstrumentationRegistry.getInstrumentation().targetContext
-        val prefs = androidx.preference.PreferenceManager.getDefaultSharedPreferences(context)
+        val prefs = context.getSharedPreferences("FixupXerPrefs", Context.MODE_PRIVATE)
+        val hadHistoryPref = prefs.contains("history_enabled")
+        val previousHistoryPref = prefs.getBoolean("history_enabled", true)
 
         prefs.edit().putBoolean("history_enabled", true).commit()
 
-        ActivityScenario.launch(MainActivity::class.java)
+        try {
+            ActivityScenario.launch(MainActivity::class.java).use {
+                awaitAssertion {
+                    onView(withId(R.id.editTextUrl)).check(matches(isDisplayed()))
+                }
 
-        awaitAssertion {
-            onView(withId(R.id.editTextUrl)).check(matches(isDisplayed()))
-        }
+                onView(withId(R.id.editTextUrl))
+                    .perform(replaceText("https://instagram.com/p/test123/"))
 
-        onView(withId(R.id.editTextUrl))
-            .perform(replaceText("https://instagram.com/p/test123/"))
+                onView(withId(R.id.buttonProcess))
+                    .perform(click())
 
-        onView(withId(R.id.buttonProcess))
-            .perform(click())
+                awaitProcessedUrl()
 
-        awaitProcessedUrl()
+                onView(withId(R.id.buttonHistory))
+                    .perform(click())
 
-        onView(withId(R.id.buttonHistory))
-            .perform(click())
-
-        awaitAssertion {
-            onView(withText("Conversion History"))
-                .check(matches(isDisplayed()))
+                awaitAssertion {
+                    onView(withText("Conversion History"))
+                        .check(matches(isDisplayed()))
+                }
+            }
+        } finally {
+            prefs.edit().apply {
+                if (hadHistoryPref) putBoolean("history_enabled", previousHistoryPref)
+                else remove("history_enabled")
+            }.commit()
         }
     }
 
     @Test
     fun testReleaseConfiguration() {
-        ActivityScenario.launch(MainActivity::class.java)
+        ActivityScenario.launch(MainActivity::class.java).use {
+            awaitAssertion {
+                onView(withId(R.id.editTextUrl)).check(matches(isDisplayed()))
+            }
 
-        awaitAssertion {
-            onView(withId(R.id.editTextUrl)).check(matches(isDisplayed()))
-        }
+            onView(withId(R.id.buttonProcess))
+                .perform(click())
 
-        onView(withId(R.id.buttonProcess))
-            .perform(click())
-
-        onView(withId(R.id.editTextUrl))
-            .perform(replaceText("not a url"))
-
-        onView(withId(R.id.buttonProcess))
-            .perform(click())
-
-        awaitAssertion {
             onView(withId(R.id.editTextUrl))
-                .check(matches(withText("not a url")))
+                .perform(replaceText("not a url"))
+
+            onView(withId(R.id.buttonProcess))
+                .perform(click())
+
+            awaitAssertion {
+                onView(withId(R.id.editTextUrl))
+                    .check(matches(withText("not a url")))
+            }
         }
     }
 }

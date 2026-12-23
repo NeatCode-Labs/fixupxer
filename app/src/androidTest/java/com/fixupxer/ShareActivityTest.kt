@@ -37,10 +37,12 @@ import org.junit.runner.RunWith
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.runBlocking
 import com.fixupxer.PreferencesManager
+import com.fixupxer.backup.SettingsSnapshot
 import com.fixupxer.utils.Constants
 import com.fixupxer.utils.ProxyPlatform
+import com.fixupxer.utils.ProxyRoster
+import org.junit.After
 import org.junit.Before
-import androidx.preference.PreferenceManager
 import org.junit.Assert.*
 
 @Smoke
@@ -48,20 +50,32 @@ import org.junit.Assert.*
 class ShareActivityTest {
     
     private lateinit var preferencesManager: PreferencesManager
-    
+    private lateinit var originalSettings: SettingsSnapshot
+    private val activeScenarios = mutableListOf<ActivityScenario<*>>()
+
     @Before
     fun setup() {
-        preferencesManager = PreferencesManager(InstrumentationRegistry.getInstrumentation().targetContext)
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        preferencesManager = PreferencesManager(context)
+        originalSettings = preferencesManager.exportSettingsSnapshot()
     }
-    
-    
+
+    @After
+    fun tearDown() {
+        activeScenarios.forEach { runCatching { it.close() } }
+        activeScenarios.clear()
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        ProxyRoster.reset()
+        assertTrue(PreferencesManager(context).replaceSettingsSnapshot(originalSettings))
+    }
+
     private fun launchShareActivityWithText(text: String): ActivityScenario<ShareActivity> {
         val intent = Intent(InstrumentationRegistry.getInstrumentation().targetContext, ShareActivity::class.java).apply {
             action = Intent.ACTION_SEND
             type = "text/plain"
             putExtra(Intent.EXTRA_TEXT, text)
         }
-        return ActivityScenario.launch(intent)
+        return ActivityScenario.launch<ShareActivity>(intent).also { activeScenarios.add(it) }
     }
     
     @Test
@@ -310,11 +324,6 @@ class ShareActivityTest {
             delay(500)
             
             val multipleUrls = "https://www.instagram.com/test https://www.facebook.com/test"
-            
-            val intent = Intent(Intent.ACTION_SEND).apply {
-                type = "text/plain"
-                putExtra(Intent.EXTRA_TEXT, multipleUrls)
-            }
             launchShareActivityWithText(multipleUrls)
             
             // Verify error message for multiple URLs
@@ -327,11 +336,6 @@ class ShareActivityTest {
     fun testInvalidUrlHandling() {
         runBlocking {
             val invalidUrl = "not a valid url"
-            
-            val intent = Intent(Intent.ACTION_SEND).apply {
-                type = "text/plain"
-                putExtra(Intent.EXTRA_TEXT, invalidUrl)
-            }
             launchShareActivityWithText(invalidUrl)
             
             // Verify error message
@@ -415,11 +419,11 @@ class ShareActivityTest {
     @Test
     fun testFollowActionMode() {
         runBlocking {
-            // Set action mode to follow all
+            // Set action mode to priority
             val context = InstrumentationRegistry.getInstrumentation().targetContext
-            val prefs = PreferenceManager.getDefaultSharedPreferences(context)
+            val prefs = context.getSharedPreferences("FixupXerPrefs", Context.MODE_PRIVATE)
             prefs.edit()
-                .putString("action_mode", "follow")
+                .putString("action_mode", PreferencesManager.ACTION_MODE_PRIORITY)
                 .putBoolean("action_clipboard", true)
                 .putBoolean("action_share", true)
                 .putBoolean("convert_twitter", true) // Enable Twitter conversion

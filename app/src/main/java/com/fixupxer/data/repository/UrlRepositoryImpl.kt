@@ -183,7 +183,7 @@ class UrlRepositoryImpl @Inject constructor(
             )
             historyRepository.trimHistory(preferencesManager.getMaxHistoryEntries())
         } catch (e: Exception) {
-            Timber.e(e, "Failed to save history entry")
+            Timber.e("Failed to save history entry (${e.javaClass.simpleName})")
         }
     }
 
@@ -197,7 +197,7 @@ class UrlRepositoryImpl @Inject constructor(
             )
             historyRepository.trimHistory(preferencesManager.getMaxHistoryEntries())
         } catch (e: Exception) {
-            Timber.e(e, "Failed to save redacted history entry")
+            Timber.e("Failed to save redacted history entry (${e.javaClass.simpleName})")
         }
     }
     
@@ -264,36 +264,24 @@ class UrlRepositoryImpl @Inject constructor(
 
         val inputFindings = LinkLeakAnalyzer.analyze(url)
         val isInstagram = urlProcessor.isInstagramUrl(url)
-        val isFacebook = urlProcessor.isFacebookUrl(url)
-        val isTikTok = urlProcessor.isTikTokUrl(url)
-        val isBluesky = urlProcessor.isBlueskyUrl(url)
-        val isReddit = urlProcessor.isRedditUrl(url)
-        val isYouTube = urlProcessor.isYouTubeUrl(url)
-        val isPinterest = urlProcessor.isPinterestUrl(url)
-        val isThreads = urlProcessor.isThreadsUrl(url)
         val cleanTracking = isInstagram ||
             forceCleanTracking ||
             preferencesManager.isCleanTrackingEnabled()
-        val convertDomains = when (profile) {
-            ProcessingProfile.MAIN, ProcessingProfile.SHARE -> when {
-                isInstagram -> preferencesManager.isConvertInstagramEnabled()
-                isFacebook -> preferencesManager.isConvertFacebookEnabled()
-                isTikTok -> preferencesManager.isConvertTikTokEnabled()
-                isBluesky -> preferencesManager.isConvertBlueskyEnabled()
-                isReddit -> preferencesManager.isConvertRedditEnabled()
-                isYouTube -> preferencesManager.isConvertYoutubeEnabled()
-                isPinterest -> preferencesManager.isConvertPinterestEnabled()
-                isThreads -> preferencesManager.isConvertThreadsEnabled()
-                else -> preferencesManager.isConvertTwitterEnabled()
-            }
-            ProcessingProfile.BROWSER -> false // Resolved per URL/hop in the orchestrator.
+        val platformToggles = when (profile) {
+            ProcessingProfile.MAIN, ProcessingProfile.SHARE ->
+                preferencesManager.readMainPlatformConversionToggles()
+            ProcessingProfile.BROWSER -> null // Resolved per URL/hop in the orchestrator.
         }
+        val initialConvertDomains = platformToggles?.let { toggles ->
+            PlatformDomainConverter.detectPlatform(url)?.let { toggles[it] }
+                ?: preferencesManager.isConvertTwitterEnabled()
+        } ?: false
         val result = orchestrator.process(
             rawInput = url,
             options = ProcessingOptions(
                 profile = profile,
                 cleanTracking = cleanTracking,
-                convertDomains = convertDomains,
+                convertDomains = initialConvertDomains,
                 proxySelections = buildProxySelections(profile),
                 customRulesEnabled = preferencesManager.areCustomRulesEnabled(),
                 persistHistory = persistHistory,
@@ -301,14 +289,19 @@ class UrlRepositoryImpl @Inject constructor(
                 browserFrontends = if (profile == ProcessingProfile.BROWSER) {
                     com.fixupxer.processing.BrowserFrontendSnapshot(preferencesManager.getBrowserFrontendPreferences())
                 } else null,
+                platformConversionToggles = platformToggles,
             )
         )
         val outputFindings = LinkLeakAnalyzer.analyze(result.url)
-        if (outputFindings.isNotEmpty()) {
-            // Purge every cleaner-cache entry this run created: custom PRE_CLEAN
-            // rules or redirect re-entries can key entries by URLs that differ
-            // from the original input.
-            result.cleanerCacheKeys.forEach(orchestrator::evictFromCleanerCache)
+        val touchedSensitiveData = inputFindings.isNotEmpty() ||
+            result.touchedSensitiveData ||
+            outputFindings.isNotEmpty()
+        if (touchedSensitiveData || result.status != com.fixupxer.processing.PipelineStatus.COMPLETE) {
+            // Purge every cleaner-cache entry this run touched (including any
+            // pre-populated entry from an earlier run before a custom rule was added).
+            (result.cleanerCacheKeys + result.originalUrl + url)
+                .distinct()
+                .forEach(orchestrator::evictFromCleanerCache)
         }
 
         val historyGatesPass = persistHistory && result.status == com.fixupxer.processing.PipelineStatus.COMPLETE &&
@@ -320,7 +313,7 @@ class UrlRepositoryImpl @Inject constructor(
             }
         if (historyGatesPass) {
             when {
-                inputFindings.isEmpty() && outputFindings.isEmpty() -> {
+                !touchedSensitiveData -> {
                     saveHistoryEntry(
                         result.originalUrl,
                         result.url,
@@ -329,8 +322,7 @@ class UrlRepositoryImpl @Inject constructor(
                         result.customRuleChanged
                     )
                 }
-                inputFindings.isNotEmpty() &&
-                    outputFindings.isEmpty() &&
+                outputFindings.isEmpty() &&
                     urlNormalizer.isValidHttpUrl(result.url) -> {
                     saveRedactedHistoryEntry(result.url)
                 }
@@ -345,6 +337,8 @@ class UrlRepositoryImpl @Inject constructor(
             leakFindings = outputFindings,
             routingHost = if (profile == ProcessingProfile.BROWSER) result.routingHost else null,
             status = result.status,
+            effectivePlatform = result.effectivePlatform,
+            effectivePlatformEvaluated = true,
         )
     }
     
@@ -485,3 +479,20 @@ class UrlRepositoryImpl @Inject constructor(
         }
 
 }
+
+/**
+ * Reads all MAIN/SHARE platform conversion toggles through [PreferencesManager]'s public getters
+ * so both real instances and unit-test mocks stay aligned as a single source of truth.
+ */
+internal fun PreferencesManager.readMainPlatformConversionToggles(): Map<ProxyPlatform, Boolean> =
+    mapOf(
+        ProxyPlatform.INSTAGRAM to isConvertInstagramEnabled(),
+        ProxyPlatform.X to isConvertTwitterEnabled(),
+        ProxyPlatform.FACEBOOK to isConvertFacebookEnabled(),
+        ProxyPlatform.TIKTOK to isConvertTikTokEnabled(),
+        ProxyPlatform.BLUESKY to isConvertBlueskyEnabled(),
+        ProxyPlatform.REDDIT to isConvertRedditEnabled(),
+        ProxyPlatform.YOUTUBE to isConvertYoutubeEnabled(),
+        ProxyPlatform.PINTEREST to isConvertPinterestEnabled(),
+        ProxyPlatform.THREADS to isConvertThreadsEnabled(),
+    )

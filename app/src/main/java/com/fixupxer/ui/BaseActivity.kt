@@ -27,26 +27,42 @@ import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.view.View
+import android.view.ViewGroup
 import android.widget.TextView
 import android.widget.Toast
 import androidx.appcompat.app.AppCompatActivity
+import androidx.constraintlayout.widget.ConstraintLayout
 import androidx.core.text.HtmlCompat
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowInsetsCompat
+import androidx.core.widget.NestedScrollView
+import com.fixupxer.ui.helpers.DominantHandLayoutHelper
 import com.fixupxer.ui.helpers.HelpLinkHelper
 import com.fixupxer.ui.helpers.UrlActionHelper
 import com.fixupxer.R
 import com.fixupxer.utils.Constants
+import com.fixupxer.utils.UrlClipboard
 import timber.log.Timber
 import com.fixupxer.BuildConfig
 import androidx.activity.SystemBarStyle
 import androidx.activity.enableEdgeToEdge
+import java.util.WeakHashMap
 
 /**
  * Base activity with common functionality for all activities
  */
 abstract class BaseActivity : AppCompatActivity() {
-    
+
+    private data class InitialSpacing(
+        val left: Int,
+        val top: Int,
+        val right: Int,
+        val bottom: Int,
+    )
+
+    private val initialPaddings = WeakHashMap<View, InitialSpacing>()
+    private val initialMargins = WeakHashMap<View, InitialSpacing>()
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         
@@ -56,6 +72,32 @@ abstract class BaseActivity : AppCompatActivity() {
         // Configure window insets for proper padding
         setupWindowInsets()
     }
+
+    override fun onPostCreate(savedInstanceState: Bundle?) {
+        super.onPostCreate(savedInstanceState)
+        requestWindowInsetsReapply()
+    }
+
+    protected fun requestWindowInsetsReapply() {
+        val contentRoot = findViewById<View>(android.R.id.content) ?: return
+        ViewCompat.requestApplyInsets(contentRoot)
+    }
+
+    private fun View.initialPadding(): InitialSpacing =
+        initialPaddings.getOrPut(this) {
+            InitialSpacing(paddingLeft, paddingTop, paddingRight, paddingBottom)
+        }
+
+    private fun View.initialMargin(): InitialSpacing =
+        initialMargins.getOrPut(this) {
+            val lp = layoutParams as? ViewGroup.MarginLayoutParams
+            InitialSpacing(
+                left = lp?.leftMargin ?: 0,
+                top = lp?.topMargin ?: 0,
+                right = lp?.rightMargin ?: 0,
+                bottom = lp?.bottomMargin ?: 0,
+            )
+        }
     
     private fun setupEdgeToEdge() {
         // For Android 15 (SDK 35+) edge-to-edge is enforced by default
@@ -91,58 +133,115 @@ abstract class BaseActivity : AppCompatActivity() {
     }
     
     private fun setupWindowInsets() {
-        // Apply window insets dynamically to handle system bars
-        ViewCompat.setOnApplyWindowInsetsListener(window.decorView.rootView) { view, windowInsets ->
-            val insets = windowInsets.getInsets(WindowInsetsCompat.Type.systemBars())
-            
-            // Find the AppBarLayout and apply top padding dynamically
-            val appBarLayout = view.findViewById<com.google.android.material.appbar.AppBarLayout>(R.id.appBarLayout)
-            if (appBarLayout != null) {
-                // Use the actual status bar height instead of fixed padding
-                appBarLayout.setPadding(0, insets.top, 0, 0)
-            }
-            
-            // Apply bottom padding to the main content if needed. Screens with the
-            // pinned History FAB get extra clearance so content can scroll above it.
-            val scrollView = view.findViewById<androidx.core.widget.NestedScrollView>(R.id.mainScrollView)
-            if (scrollView != null) {
-                val fabClearance = if (view.findViewById<View>(R.id.buttonHistory) != null) {
-                    resources.getDimensionPixelSize(R.dimen.scroll_bottom_padding)
-                } else {
-                    0
-                }
-                scrollView.setPadding(
-                    scrollView.paddingLeft,
-                    scrollView.paddingTop,
-                    scrollView.paddingRight,
-                    insets.bottom + fabClearance
-                )
-            }
+        val contentRoot = findViewById<View>(android.R.id.content) ?: return
+        ViewCompat.setOnApplyWindowInsetsListener(contentRoot) { view, windowInsets ->
+            applyWindowInsets(view, windowInsets)
+            windowInsets
+        }
+    }
 
-            // Keep the Custom Rules add button clear of gesture and three-button
-            // navigation bars. The list is constrained above the button.
-            val addRuleButton = view.findViewById<View>(R.id.buttonAddRule)
-            val addRuleLayoutParams =
-                addRuleButton?.layoutParams as? android.view.ViewGroup.MarginLayoutParams
-            if (addRuleButton != null && addRuleLayoutParams != null) {
-                addRuleLayoutParams.bottomMargin = insets.bottom +
-                    resources.getDimensionPixelSize(R.dimen.padding_large)
-                addRuleButton.layoutParams = addRuleLayoutParams
-            }
-            
-            // Apply symmetrical padding to footer to match title spacing
-            val footer = view.findViewById<TextView>(R.id.footerTextView)
-            if (footer != null) {
-                val titleInternalPadding = resources.getDimensionPixelSize(R.dimen.padding_medium)
+    internal fun applyWindowInsets(view: View, windowInsets: WindowInsetsCompat) {
+        val systemBars = windowInsets.getInsets(WindowInsetsCompat.Type.systemBars())
+        val cutout = windowInsets.getInsets(WindowInsetsCompat.Type.displayCutout())
+        val ime = windowInsets.getInsets(WindowInsetsCompat.Type.ime())
+
+        val topInset = maxOf(systemBars.top, cutout.top)
+        val leftInset = maxOf(systemBars.left, cutout.left)
+        val rightInset = maxOf(systemBars.right, cutout.right)
+        val bottomInset = maxOf(systemBars.bottom, cutout.bottom, ime.bottom)
+
+        // AppBarLayout owns top status bar / cutout and horizontal cutouts/bars.
+        view.findViewById<View>(R.id.appBarLayout)?.let { appBar ->
+            val init = appBar.initialPadding()
+            appBar.setPadding(
+                init.left + leftInset,
+                init.top + topInset,
+                init.right + rightInset,
+                init.bottom,
+            )
+        }
+
+        val scrollView = view.findViewById<NestedScrollView>(R.id.mainScrollView)
+        val footer = view.findViewById<TextView>(R.id.footerTextView)
+        // Single owner for bottom inset: when the footer is docked at the bottom of the
+        // screen (NORMAL mode), footer owns bottomInset and scrollView sits above it.
+        // When SmartFooterHelper moves footer inside scrollView (SMALL mode) or when no
+        // footer exists (Settings / RuleEditor), scrollView owns bottomInset.
+        val footerDocked = footer != null &&
+            (scrollView == null || footer.parent !== scrollView.getChildAt(0))
+
+        if (scrollView != null) {
+            val init = scrollView.initialPadding()
+            val scrollBottom = if (footerDocked) init.bottom else init.bottom + bottomInset
+            scrollView.setPadding(
+                init.left + leftInset,
+                init.top,
+                init.right + rightInset,
+                scrollBottom,
+            )
+        }
+
+        if (footer != null) {
+            val init = footer.initialPadding()
+            if (footerDocked) {
+                footer.setPadding(
+                    init.left + leftInset,
+                    init.top,
+                    init.right + rightInset,
+                    init.bottom + bottomInset,
+                )
+            } else {
+                // Inside scrollView: preserve SmartFooterHelper's horizontal clearance and
+                // avoid double-applying bottomInset already owned by scrollView.
                 footer.setPadding(
                     footer.paddingLeft,
-                    footer.paddingTop,
+                    init.top,
                     footer.paddingRight,
-                    insets.bottom + titleInternalPadding
+                    init.bottom,
                 )
             }
-            
-            WindowInsetsCompat.CONSUMED
+        }
+
+        // Keep the History action button clear of landscape cutouts/nav bars and, when
+        // anchored directly to the parent bottom (SMALL mode), clear of nav bar / IME.
+        view.findViewById<View>(R.id.buttonHistory)?.let { historyButton ->
+            val baseEdgeMargin = resources.getDimensionPixelSize(R.dimen.margin_medium)
+            DominantHandLayoutHelper.applyHistoryHorizontalInset(
+                historyButton = historyButton,
+                baseEdgeMarginPx = baseEdgeMargin,
+                leftInsetPx = leftInset,
+                rightInsetPx = rightInset,
+            )
+            val lp = historyButton.layoutParams as? ConstraintLayout.LayoutParams
+            if (lp != null && lp.bottomToBottom == ConstraintLayout.LayoutParams.PARENT_ID) {
+                val targetBottom = baseEdgeMargin + bottomInset
+                if (lp.bottomMargin != targetBottom) {
+                    lp.bottomMargin = targetBottom
+                    historyButton.layoutParams = lp
+                }
+            }
+        }
+
+        // CustomRulesActivity content container owns horizontal insets; the FAB owns bottom.
+        view.findViewById<View>(R.id.customRulesContent)?.let { container ->
+            val init = container.initialPadding()
+            container.setPadding(
+                init.left + leftInset,
+                init.top,
+                init.right + rightInset,
+                init.bottom,
+            )
+        }
+
+        val addRuleButton = view.findViewById<View>(R.id.buttonAddRule)
+        val addRuleLayoutParams = addRuleButton?.layoutParams as? ViewGroup.MarginLayoutParams
+        if (addRuleButton != null && addRuleLayoutParams != null) {
+            val init = addRuleButton.initialMargin()
+            val targetBottom = init.bottom + bottomInset
+            if (addRuleLayoutParams.bottomMargin != targetBottom) {
+                addRuleLayoutParams.bottomMargin = targetBottom
+                addRuleButton.layoutParams = addRuleLayoutParams
+            }
         }
     }
     
@@ -151,46 +250,18 @@ abstract class BaseActivity : AppCompatActivity() {
      */
     protected fun showAboutDialog() {
         val message = getString(R.string.about_text, BuildConfig.VERSION_NAME)
-        val spannedMessage = android.text.SpannableString(message)
-        
-        // Find website URL and make it clickable
-        val websiteIndex = message.indexOf(Constants.WEBSITE_URL)
-        if (websiteIndex != -1) {
-            spannedMessage.setSpan(
-                android.text.style.URLSpan(Constants.WEBSITE_URL),
-                websiteIndex,
-                websiteIndex + Constants.WEBSITE_URL.length,
-                android.text.Spanned.SPAN_EXCLUSIVE_EXCLUSIVE
-            )
+        val textView = TextView(this).apply {
+            text = message
+            val horizontalPadding = resources.getDimensionPixelSize(R.dimen.dialog_text_padding_horizontal)
+            val verticalPadding = resources.getDimensionPixelSize(R.dimen.dialog_text_padding_vertical)
+            setPadding(horizontalPadding, verticalPadding, horizontalPadding, verticalPadding)
         }
-        
-        // Find GitHub URL and make it clickable
-        val githubIndex = message.indexOf(Constants.GITHUB_URL)
-        if (githubIndex != -1) {
-            spannedMessage.setSpan(
-                android.text.style.URLSpan(Constants.GITHUB_URL),
-                githubIndex,
-                githubIndex + Constants.GITHUB_URL.length,
-                android.text.Spanned.SPAN_EXCLUSIVE_EXCLUSIVE
-            )
-        }
-        
-        val alertDialog = MaterialAlertDialogBuilder(this)
+
+        MaterialAlertDialogBuilder(this)
             .setTitle(R.string.about_dialog_title)
+            .setView(textView)
             .setPositiveButton(R.string.about_dialog_positive, null)
-            .create()
-            
-        // Use a TextView to make links clickable
-        val textView = TextView(this)
-        textView.text = spannedMessage
-        textView.movementMethod = android.text.method.LinkMovementMethod.getInstance()
-        val horizontalPadding = resources.getDimensionPixelSize(R.dimen.dialog_text_padding_horizontal)
-        val verticalPadding = resources.getDimensionPixelSize(R.dimen.dialog_text_padding_vertical)
-        textView.setPadding(horizontalPadding, verticalPadding, horizontalPadding, verticalPadding)
-        textView.linksClickable = true
-        
-        alertDialog.setView(textView)
-        alertDialog.show()
+            .show()
     }
     
     /**
@@ -321,12 +392,11 @@ abstract class BaseActivity : AppCompatActivity() {
             if (clipboardManager != null) {
                 val clipData = android.content.ClipData.newPlainText(getString(R.string.clipboard_label_monero_address), Constants.MONERO_ADDRESS)
                 clipboardManager.setPrimaryClip(clipData)
-                // Only show toast on Android < 12 (API 31) to avoid duplicate with system notification
-                if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S) {
+                // Only show toast on Android < 13 (API 33) to avoid duplicate with system clipboard overlay.
+                if (UrlClipboard.needsAppFeedback) {
                     Toast.makeText(this, getString(R.string.monero_address_copied), Toast.LENGTH_SHORT).show()
                 } else {
-                    // Android 12+ shows its own clipboard notification
-                    Timber.d("Monero address copied to clipboard (Android 12+)")
+                    Timber.d("Monero address copied to clipboard (Android 13+)")
                 }
             } else {
                 Timber.e("ClipboardManager not available")

@@ -89,10 +89,7 @@ class PostCleanRunner(
         reported = false
         if (!checkCurrent()) return
         val onComplete: () -> Unit = { report(Outcome.SUCCESS) }
-        Timber.d(
-            "PostCleanRunner.run called (host=${cleanedUri.host ?: "unknown"}, " +
-                "length=${cleanedUri.toString().length})"
-        )
+        Timber.d("PostCleanRunner.run called (length=${cleanedUri.toString().length})")
 
         if (preferencesManager == null) {
             Timber.e("PreferencesManager is null")
@@ -370,7 +367,7 @@ class PostCleanRunner(
      * Try to launch native app
      */
     private fun launchNativeApp(uri: Uri): Boolean {
-        Timber.d("launchNativeApp: trying to find native app (host=${uri.host ?: "unknown"})")
+        Timber.d("launchNativeApp: trying to find native app")
 
         val nativeAppLaunchResult = tryLaunchKnownNativeApp(uri)
         if (nativeAppLaunchResult) {
@@ -423,7 +420,7 @@ class PostCleanRunner(
     ) {
         if (!checkCurrent()) return
         val targets = runCatching(resolveTargets).getOrElse {
-            Timber.w(it, "Could not resolve Browser action destinations")
+            Timber.w("Could not resolve Browser action destinations (error=%s)", it.javaClass.simpleName)
             onResult(Outcome.FAILED)
             return
         }
@@ -445,7 +442,7 @@ class PostCleanRunner(
                 context.startActivity(target)
                 true
             } catch (error: RuntimeException) {
-                Timber.w(error, "Could not launch Browser action destination")
+                Timber.w("Could not launch Browser action destination (error=%s)", error.javaClass.simpleName)
                 false
             }
             onResult(if (success) Outcome.SUCCESS else Outcome.FAILED)
@@ -497,7 +494,7 @@ class PostCleanRunner(
     ) {
         if (!checkCurrent()) return
         val targets = runCatching { resolveExternalBrowserIntents(uri) }.getOrElse {
-            Timber.w(it, "Could not resolve Browser action destinations")
+            Timber.w("Could not resolve Browser action destinations (error=%s)", it.javaClass.simpleName)
             onResult(Outcome.FAILED)
             return
         }
@@ -534,7 +531,7 @@ class PostCleanRunner(
                 context.startActivity(target)
                 true
             } catch (error: RuntimeException) {
-                Timber.w(error, "Could not launch selected browser")
+                Timber.w("Could not launch selected browser (error=%s)", error.javaClass.simpleName)
                 false
             }
             if (success && remember) {
@@ -622,7 +619,7 @@ class PostCleanRunner(
             }
             true
         } catch (error: Exception) {
-            Timber.e(error, "Failed to copy URL")
+            Timber.e("Failed to copy URL (error=%s)", error.javaClass.simpleName)
             Toast.makeText(context, R.string.error_copying_url, Toast.LENGTH_SHORT).show()
             false
         }

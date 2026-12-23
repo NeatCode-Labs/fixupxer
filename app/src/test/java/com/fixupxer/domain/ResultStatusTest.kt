@@ -115,4 +115,15 @@ class ResultStatusTest {
             resolveResultStatus("not a url", "also not a url")
         )
     }
+
+    @Test
+    fun `fragment before question mark does not count as query difference on conversion`() {
+        assertEquals(
+            ResultStatus.CONVERTED,
+            resolveResultStatus(
+                "https://x.com/u/status/123#frag?not=query",
+                "https://fixupx.com/u/status/123"
+            )
+        )
+    }
 }

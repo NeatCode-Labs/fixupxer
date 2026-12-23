@@ -1,0 +1,4 @@
+• Preserve embedded https:// links (including Wayback Machine) and tighten prose/fragment URL extraction.
+• Enforce Private Link Guard across every cleaner and custom-rule phase with deferred caching and zero release Logcat.
+• Harden Google Search and out.reddit.com redirect unwrapping; narrow Amazon ASIN paths while keeping regional m.amazon.* domains.
+• Improve Custom Rules persistence, multi-part recovery backups, edge-to-edge insets, off-main I/O, and Material 1.13.0 stability.

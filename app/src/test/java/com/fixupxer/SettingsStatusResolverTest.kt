@@ -28,6 +28,9 @@ class SettingsStatusResolverTest {
         assertStatus(CustomRulesEffectiveStatus.OFF_WITH_PAUSED_RULES, false, 2, 0)
         assertStatus(CustomRulesEffectiveStatus.OFF_WITH_PAUSED_RULES, false, 2, 3)
         assertStatus(CustomRulesEffectiveStatus.OFF_WITH_DISABLED_RULES, false, 0, 3)
+        assertStatus(CustomRulesEffectiveStatus.ON_WITH_ACTIVE_RULES, true, 200, 0)
+        assertStatus(CustomRulesEffectiveStatus.OVER_RULE_LIMIT, true, 201, 0)
+        assertStatus(CustomRulesEffectiveStatus.OVER_RULE_LIMIT, false, 100, 101)
     }
 
     private fun assertStatus(

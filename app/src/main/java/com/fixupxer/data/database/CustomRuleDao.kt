@@ -53,15 +53,24 @@ interface RuleSnapshotDao {
     @Insert
     suspend fun insert(snapshot: RuleSnapshotEntity): Long
 
-    @Query("SELECT * FROM rule_snapshots ORDER BY created_at DESC, id DESC")
+    @Query("SELECT * FROM rule_snapshots ORDER BY id DESC")
     suspend fun getAll(): List<RuleSnapshotEntity>
 
-    @Query("SELECT * FROM rule_snapshots ORDER BY created_at DESC, id DESC LIMIT 1")
+    @Query("SELECT * FROM rule_snapshots ORDER BY id DESC LIMIT 1")
     suspend fun latest(): RuleSnapshotEntity?
+
+    @Query("SELECT id FROM rule_snapshots ORDER BY id DESC LIMIT 1")
+    suspend fun latestId(): Long?
+
+    @Query("SELECT length(bundle_json) FROM rule_snapshots WHERE id = :id")
+    suspend fun snapshotLength(id: Long): Int?
+
+    @Query("SELECT substr(bundle_json, :offset, :length) FROM rule_snapshots WHERE id = :id")
+    suspend fun snapshotChunk(id: Long, offset: Int, length: Int): String?
 
     @Query(
         "DELETE FROM rule_snapshots WHERE id NOT IN " +
-            "(SELECT id FROM rule_snapshots ORDER BY created_at DESC, id DESC LIMIT :keep)"
+            "(SELECT id FROM rule_snapshots ORDER BY id DESC LIMIT :keep)"
     )
     suspend fun prune(keep: Int)
 }

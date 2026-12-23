@@ -153,7 +153,7 @@ class MainActivity : BaseActivity() {
             val uri = intent.data
             val scheme = uri?.scheme
             
-            Timber.d("VIEW intent received (host=${uri?.host ?: "unknown"}, scheme=$scheme)")
+            Timber.d("VIEW intent received (scheme=$scheme)")
             
             // Only handle http and https schemes
             if (scheme == "http" || scheme == "https") {
@@ -230,12 +230,8 @@ class MainActivity : BaseActivity() {
                         }
 
                         val result = (processingResult as BrowserViewProcessingResult.Success).result
-                        val cleanedUri = Uri.parse(result.url)
-                        
-                        Timber.d(
-                            "VIEW URL processed (host=${cleanedUri.host ?: "unknown"}, " +
-                                "length=${result.url.length})"
-                        )
+
+                        Timber.d("VIEW URL processed (length=${result.url.length})")
 
                         if (!current() || result.status != com.fixupxer.processing.PipelineStatus.COMPLETE) {
                             Timber.w("Browser VIEW gate changed before after-clean dispatch")
@@ -254,7 +250,7 @@ class MainActivity : BaseActivity() {
                     } catch (e: kotlinx.coroutines.CancellationException) {
                         throw e
                     } catch (e: Exception) {
-                        Timber.e(e, "Failed to handle VIEW intent")
+                        Timber.e("Failed to handle VIEW intent (${e.javaClass.simpleName})")
                         if (requestId == viewRequestId) showBrowserFailure(originalUrl)
                     }
                 }
@@ -414,6 +410,7 @@ class MainActivity : BaseActivity() {
             actionGapPx = resources.getDimensionPixelSize(R.dimen.margin_small),
             historyEdgeMarginPx = resources.getDimensionPixelSize(R.dimen.margin_medium),
         )
+        requestWindowInsetsReapply()
     }
     
     override fun onSaveInstanceState(outState: Bundle) {
@@ -504,7 +501,7 @@ class MainActivity : BaseActivity() {
                     } catch (e: kotlinx.coroutines.CancellationException) {
                         throw e // superseded by a newer text change — don't log as error
                     } catch (e: Exception) {
-                        Timber.e(e, "Error during text validation")
+                        Timber.e("Error during text validation (${e.javaClass.simpleName})")
                         viewModel.setValidationError(InputValidator.InvalidReason.OTHER)
                         updateProcessButtonState()
                     }
@@ -733,7 +730,7 @@ class MainActivity : BaseActivity() {
                                 SnackbarHelper.showShort(binding.root, getString(R.string.error_processing_url))
                             }
                         } catch (e: Exception) {
-                            Timber.e(e, "Error during paste validation")
+                            Timber.e("Error during paste validation (${e.javaClass.simpleName})")
                             withContext(Dispatchers.Main) {
                                 SnackbarHelper.showShort(binding.root, getString(R.string.error_processing_url))
                             }
@@ -746,7 +743,7 @@ class MainActivity : BaseActivity() {
                 SnackbarHelper.showShort(binding.root, getString(R.string.no_url_found_in_clipboard))
             }
         } catch (e: Exception) {
-            Timber.e(e, "Error pasting from clipboard")
+            Timber.e("Error pasting from clipboard (${e.javaClass.simpleName})")
             // Don't show error toast - avoid confusion with system notifications
         }
     }

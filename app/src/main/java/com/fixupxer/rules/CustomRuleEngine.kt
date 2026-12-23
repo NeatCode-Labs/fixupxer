@@ -11,17 +11,12 @@
 
 package com.fixupxer.rules
 
+import com.fixupxer.processing.LinkLeakAnalyzer
 import com.fixupxer.processing.ProcessingProfile
 import com.fixupxer.processing.NormalizedUrl
 import com.fixupxer.processing.UrlNormalizer
 import com.fixupxer.utils.Constants
 import com.google.re2j.Pattern
-import java.io.ByteArrayOutputStream
-import java.net.URLDecoder
-import java.nio.ByteBuffer
-import java.nio.charset.CodingErrorAction
-import java.nio.charset.StandardCharsets
-import android.util.Base64
 import javax.inject.Inject
 import javax.inject.Singleton
 
@@ -104,11 +99,12 @@ class RuleActionExecutor @Inject constructor(
                     filterParams(url, action.names, action.ignoreCase, keepMatches = true)
                 )
                 is RuleAction.RegexReplace -> {
-                    val matcher = requireNotNull(compiled.actionPattern).matcher(url)
-                    val output = when (action.mode) {
-                        ReplaceMode.FIRST -> matcher.replaceFirst(action.replacement)
-                        ReplaceMode.ALL -> matcher.replaceAll(action.replacement)
-                    }
+                    val output = boundedRegexReplace(
+                        pattern = requireNotNull(compiled.actionPattern),
+                        url = url,
+                        replacement = action.replacement,
+                        mode = action.mode,
+                    )
                     ActionResult(output)
                 }
                 is RuleAction.ExtractRedirect -> ActionResult(
@@ -132,7 +128,7 @@ class RuleActionExecutor @Inject constructor(
     }
 
     private fun removeAllParams(url: String): String {
-        val queryStart = url.indexOf('?')
+        val queryStart = queryStartIndex(url)
         if (queryStart < 0) return url
         val fragmentStart = url.indexOf('#', queryStart)
         return url.substring(0, queryStart) +
@@ -145,7 +141,7 @@ class RuleActionExecutor @Inject constructor(
         ignoreCase: Boolean,
         keepMatches: Boolean
     ): String {
-        val queryStart = url.indexOf('?')
+        val queryStart = queryStartIndex(url)
         if (queryStart < 0) return url
         val fragmentStart = url.indexOf('#', queryStart)
         val rawQuery = url.substring(
@@ -156,7 +152,7 @@ class RuleActionExecutor @Inject constructor(
         val tokens = rawQuery.split('&')
         val filtered = tokens.filter { token ->
             val rawName = token.substringBefore('=')
-            val decodedName = strictPercentDecode(rawName)
+            val decodedName = RuleRedirectCodec.strictPercentDecode(rawName)
             val matches = decodedName != null && names.any {
                 it.equals(decodedName, ignoreCase = ignoreCase)
             }
@@ -170,7 +166,7 @@ class RuleActionExecutor @Inject constructor(
     }
 
     private fun extractRedirect(url: String, action: RuleAction.ExtractRedirect): String {
-        val queryStart = url.indexOf('?')
+        val queryStart = queryStartIndex(url)
         require(queryStart >= 0) { "Redirect parameter not found" }
         val fragmentStart = url.indexOf('#', queryStart)
         val query = url.substring(
@@ -178,74 +174,120 @@ class RuleActionExecutor @Inject constructor(
             if (fragmentStart >= 0) fragmentStart else url.length
         )
         val token = query.split('&').firstOrNull {
-            val decoded = strictPercentDecode(it.substringBefore('='))
+            val decoded = RuleRedirectCodec.strictPercentDecode(it.substringBefore('='))
             decoded?.equals(action.parameterName, ignoreCase = action.ignoreCase) == true
         } ?: throw IllegalArgumentException("Redirect parameter not found")
         val value = token.substringAfter('=', "")
         return when (action.decodeMode) {
             RedirectDecodeMode.NONE -> value
             RedirectDecodeMode.PERCENT_ONCE ->
-                strictPercentDecode(value) ?: throw IllegalArgumentException("Invalid encoding")
+                RuleRedirectCodec.strictPercentDecode(value)
+                    ?: throw IllegalArgumentException("Invalid encoding")
             RedirectDecodeMode.FORM_ONCE ->
-                URLDecoder.decode(value, StandardCharsets.UTF_8.name())
-            RedirectDecodeMode.BASE64URL -> {
-                val padded = value + "=".repeat((4 - value.length % 4) % 4)
-                String(
-                    Base64.decode(padded, Base64.URL_SAFE or Base64.NO_WRAP),
-                    StandardCharsets.UTF_8
-                )
+                RuleRedirectCodec.strictFormDecode(value)
+                    ?: throw IllegalArgumentException("Invalid form encoding")
+            RedirectDecodeMode.BASE64URL ->
+                RuleRedirectCodec.decodeBase64Url(value)
+                    ?: throw IllegalArgumentException("Invalid Base64 URL encoding")
+        }
+    }
+
+    private fun queryStartIndex(url: String): Int {
+        val queryStart = url.indexOf('?')
+        if (queryStart < 0) return -1
+        val fragmentStart = url.indexOf('#')
+        return if (fragmentStart in 0 until queryStart) -1 else queryStart
+    }
+
+    private fun boundedRegexReplace(
+        pattern: Pattern,
+        url: String,
+        replacement: String,
+        mode: ReplaceMode,
+    ): String {
+        val tokens = Re2jReplacementParser.parse(replacement, pattern)
+        val matcher = pattern.matcher(url)
+        val out = StringBuilder(minOf(url.length, Constants.MAX_URL_LENGTH))
+        var lastAppendPosition = 0
+        var matchCount = 0
+        while (matcher.find()) {
+            matchCount++
+            require(matchCount <= Constants.MAX_URL_LENGTH + 2) {
+                "Rule output exceeds maximum URL length"
+            }
+            appendBounded(out, url, lastAppendPosition, matcher.start())
+            appendReplacementBounded(out, tokens, matcher)
+            lastAppendPosition = matcher.end()
+            if (mode == ReplaceMode.FIRST) break
+        }
+        appendBounded(out, url, lastAppendPosition, url.length)
+        return out.toString()
+    }
+
+    private fun appendReplacementBounded(
+        out: StringBuilder,
+        tokens: List<Re2jReplacementToken>,
+        matcher: com.google.re2j.Matcher,
+    ) {
+        for (token in tokens) {
+            when (token) {
+                is Re2jReplacementToken.Literal ->
+                    appendBounded(out, token.text, 0, token.text.length)
+                is Re2jReplacementToken.NumberedGroup -> {
+                    val groupVal = matcher.group(token.index).orEmpty()
+                    appendBounded(out, groupVal, 0, groupVal.length)
+                }
+                is Re2jReplacementToken.NamedGroup -> {
+                    // Matches RE2J 1.8 Matcher.appendReplacementInternal: StringBuilder.append(matcher.group(name))
+                    // appends literal "null" when an optional named capture group did not participate.
+                    val groupVal = matcher.group(token.index) ?: "null"
+                    appendBounded(out, groupVal, 0, groupVal.length)
+                }
             }
         }
     }
 
     private fun expandTemplate(url: String, template: String): String {
         val parsed = normalizer.normalize(url)
-        return template
-            .replace("{scheme}", parsed.scheme)
-            .replace("{host}", parsed.asciiHost)
-            .replace("{port}", parsed.port?.let { ":$it" } ?: "")
-            .replace("{path}", parsed.rawPath)
-            .replace("{query}", parsed.rawQuery ?: "")
-            .replace("{fragment}", parsed.rawFragment ?: "")
-    }
-
-    private fun strictPercentDecode(value: String): String? {
-        // Ordinary ASCII parameter names already are valid UTF-8. Preserve '+'.
-        if (value.all { it.code < 128 && it != '%' }) return value
-        return runCatching {
-            val output = ByteArrayOutputStream(value.length)
-            var index = 0
-            while (index < value.length) {
-                if (value[index] == '%') {
-                    require(index + 2 < value.length)
-                    val byte = value.substring(index + 1, index + 3).toInt(16)
-                    output.write(byte)
-                    index += 3
-                } else {
-                    output.write(value[index].toString().toByteArray(StandardCharsets.UTF_8))
-                    index++
-                }
+        val placeholders = mapOf(
+            "scheme" to parsed.scheme,
+            "host" to parsed.asciiHost,
+            "port" to (parsed.port?.let { ":$it" } ?: ""),
+            "path" to parsed.rawPath,
+            "query" to (parsed.rawQuery ?: ""),
+            "fragment" to (parsed.rawFragment ?: ""),
+        )
+        val out = StringBuilder(minOf(template.length + url.length, Constants.MAX_URL_LENGTH))
+        var cursor = 0
+        while (cursor < template.length) {
+            val open = template.indexOf('{', cursor)
+            if (open < 0) {
+                appendBounded(out, template, cursor, template.length)
+                break
             }
-            StandardCharsets.UTF_8.newDecoder()
-                .onMalformedInput(CodingErrorAction.REPORT)
-                .onUnmappableCharacter(CodingErrorAction.REPORT)
-                .decode(ByteBuffer.wrap(output.toByteArray()))
-                .toString()
-        }.getOrNull()
-    }
-
-    private fun hasMalformedPercent(value: String): Boolean {
-        var index = value.indexOf('%')
-        while (index >= 0) {
-            if (index + 2 >= value.length ||
-                value.substring(index + 1, index + 3).toIntOrNull(16) == null
-            ) {
-                return true
-            }
-            index = value.indexOf('%', index + 3)
+            appendBounded(out, template, cursor, open)
+            val close = template.indexOf('}', open + 1)
+            require(close > open) { "Unclosed template placeholder" }
+            val name = template.substring(open + 1, close)
+            val replacement = placeholders[name]
+                ?: throw IllegalArgumentException("Unknown template placeholder: $name")
+            appendBounded(out, replacement, 0, replacement.length)
+            cursor = close + 1
         }
-        return false
+        return out.toString()
     }
+
+    private fun appendBounded(out: StringBuilder, source: String, start: Int, end: Int) {
+        val delta = end - start
+        if (delta <= 0) return
+        require(out.length + delta <= Constants.MAX_URL_LENGTH) {
+            "Rule output exceeds maximum URL length"
+        }
+        out.append(source, start, end)
+    }
+
+    private fun hasMalformedPercent(value: String): Boolean =
+        !RuleRedirectCodec.hasValidPercentEscapes(value)
 }
 
 @Singleton
@@ -264,6 +306,7 @@ class CustomRuleEngine @Inject constructor(
         var changed = false
         var redirect = false
         var invalidOutput = false
+        var touchedSensitiveData = false
         val trace = mutableListOf<RuleTraceStep>()
         // A no-op rule does not invalidate the parsed URL. Keep only the current
         // input for this phase; every changed URL is parsed before matching again.
@@ -311,6 +354,9 @@ class CustomRuleEngine @Inject constructor(
                             current = result.url
                             changed = true
                             redirect = redirect || result.redirectRequested
+                            if (LinkLeakAnalyzer.analyze(current).isNotEmpty()) {
+                                touchedSensitiveData = true
+                            }
                             status = RuleTraceStatus.APPLIED
                         }
                     }
@@ -328,11 +374,25 @@ class CustomRuleEngine @Inject constructor(
                     )
                 }
                 if (status == RuleTraceStatus.APPLIED && rule.stopAfterMatch) {
-                    return RuleEngineResult(current, changed, redirect, trace, invalidOutput)
+                    return RuleEngineResult(
+                        current,
+                        changed,
+                        redirect,
+                        trace,
+                        invalidOutput,
+                        touchedSensitiveData,
+                    )
                 }
             }
 
-        return RuleEngineResult(current, changed, redirect, trace, invalidOutput)
+        return RuleEngineResult(
+            current,
+            changed,
+            redirect,
+            trace,
+            invalidOutput,
+            touchedSensitiveData,
+        )
     }
 
     private inline fun <T> Iterable<T>.anyIndexed(predicate: (Int, T) -> Boolean): Boolean {

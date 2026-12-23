@@ -150,4 +150,44 @@ class GeneralTrackingCleanerContractTest {
             cleaner.clean("https://ex.com/path#section")
         )
     }
+
+    @Test
+    fun `preserves trailing query question mark, fragment ampersand, empty fragment, path ampersand and nested protocols`() {
+        assertEquals(
+            "https://example.com/search?q=why?",
+            cleaner.clean("https://example.com/search?q=why?&utm_source=mail")
+        )
+        assertEquals(
+            "https://example.com/search?q=why?",
+            cleaner.clean("https://example.com/search?q=why?")
+        )
+        assertEquals(
+            "https://example.com/page#section&",
+            cleaner.clean("https://example.com/page?utm_source=mail#section&")
+        )
+        assertEquals(
+            "https://en.wikipedia.org/wiki/AT&T",
+            cleaner.clean("https://en.wikipedia.org/wiki/AT&T")
+        )
+        assertEquals(
+            "https://example.com/search?q=c%23",
+            cleaner.clean("https://example.com/search?q=c%23&utm_source=mail")
+        )
+        assertEquals(
+            "https://example.com/page?q=c#",
+            cleaner.clean("https://example.com/page?q=c&utm_source=mail#")
+        )
+        assertEquals(
+            "https://example.com/redirect?next=https://example.com/a",
+            cleaner.clean("https://example.com/redirect?next=https://example.com/a&utm_source=mail")
+        )
+        assertEquals(
+            "https://web.archive.org/web/20260101000000/https://example.com/a",
+            cleaner.clean("https://web.archive.org/web/20260101000000/https://example.com/a?utm_source=mail")
+        )
+        assertEquals(
+            "https://example.com/page?",
+            cleaner.clean("https://example.com/page?")
+        )
+    }
 }

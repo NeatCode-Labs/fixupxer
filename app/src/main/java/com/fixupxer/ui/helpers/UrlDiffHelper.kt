@@ -69,6 +69,15 @@ object UrlDiffHelper {
             val queryStart = text.indexOf('?')
             if (queryStart == -1) return emptyList()
 
+            // If '#' precedes '?' within the same non-whitespace URL token, '?' is part
+            // of the fragment rather than a query string.
+            var tokenStart = queryStart
+            while (tokenStart > 0 && !text[tokenStart - 1].isWhitespace()) {
+                tokenStart--
+            }
+            val hashBeforeQuery = text.indexOf('#', tokenStart)
+            if (hashBeforeQuery in tokenStart until queryStart) return emptyList()
+
             // Query segment ends at the first whitespace or '#' after '?'
             // (shared text can contain words around the URL; a fragment is
             // not a query param).
@@ -80,13 +89,21 @@ object UrlDiffHelper {
                 }
             }
 
-            // Exact param set of the cleaned URL. Substring matching would
-            // leave a removed param un-struck whenever its text happens to
-            // appear anywhere inside the cleaned URL (e.g. "t=1" matching
-            // "...?xt=123..."). No query in the cleaned URL means every
-            // original param was removed.
-            val keptParams = cleanedUrl.substringAfter('?', "")
-                .substringBefore('#')
+            // Exact param set of the cleaned URL (ignoring '?' inside a fragment).
+            // Substring matching would leave a removed param un-struck whenever its
+            // text happens to appear anywhere inside the cleaned URL.
+            val cleanedQueryStart = cleanedUrl.indexOf('?')
+            val cleanedHashStart = cleanedUrl.indexOf('#')
+            val cleanedQuery = if (cleanedQueryStart < 0 ||
+                (cleanedHashStart in 0 until cleanedQueryStart)
+            ) {
+                ""
+            } else {
+                val cleanedQueryEnd = cleanedUrl.indexOf('#', cleanedQueryStart)
+                    .let { if (it >= 0) it else cleanedUrl.length }
+                cleanedUrl.substring(cleanedQueryStart + 1, cleanedQueryEnd)
+            }
+            val keptParams = cleanedQuery
                 .split("&")
                 .filterTo(mutableSetOf()) { it.isNotEmpty() }
 
@@ -102,7 +119,7 @@ object UrlDiffHelper {
             }
             ranges
         } catch (e: Exception) {
-            Timber.w(e, "Failed to build URL diff display")
+            Timber.w("Failed to build URL diff display (${e.javaClass.simpleName})")
             emptyList()
         }
     }

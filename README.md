@@ -20,9 +20,9 @@
 </p>
 
 <p align="center">
-  <a href="https://fixupxer.com/stats#play"><picture><source media="(prefers-color-scheme: dark)" srcset="https://fixupxer.com/counts/play-dark.svg"><img src="https://fixupxer.com/counts/play.svg" align="middle" alt="Check Google Play"></picture></a>&nbsp;Google&nbsp;Play&nbsp;downloads ·
-  <a href="https://fixupxer.com/stats#fdroid"><picture><source media="(prefers-color-scheme: dark)" srcset="https://fixupxer.com/counts/fdroid-dark.svg"><img src="https://fixupxer.com/counts/fdroid.svg" align="middle" alt="Check F-Droid"></picture></a>&nbsp;F-Droid&nbsp;APK&nbsp;requests ·
-  <a href="https://fixupxer.com/stats#github"><picture><source media="(prefers-color-scheme: dark)" srcset="https://fixupxer.com/counts/github-dark.svg"><img src="https://fixupxer.com/counts/github.svg" align="middle" alt="Check GitHub"></picture></a>&nbsp;GitHub&nbsp;APK&nbsp;downloads
+  <a href="https://fixupxer.com/stats#play"><picture><source media="(prefers-color-scheme: dark)" srcset="https://fixupxer.com/counts/play-link-dark.svg"><img src="https://fixupxer.com/counts/play-link.svg" alt="Check Google Play downloads"></picture></a>
+  <a href="https://fixupxer.com/stats#fdroid"><picture><source media="(prefers-color-scheme: dark)" srcset="https://fixupxer.com/counts/fdroid-link-dark.svg"><img src="https://fixupxer.com/counts/fdroid-link.svg" alt="Check F-Droid APK requests"></picture></a>
+  <a href="https://fixupxer.com/stats#github"><picture><source media="(prefers-color-scheme: dark)" srcset="https://fixupxer.com/counts/github-link-dark.svg"><img src="https://fixupxer.com/counts/github-link.svg" alt="Check GitHub APK downloads"></picture></a>
 </p>
 
 <p align="center">
